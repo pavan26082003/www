@@ -809,10 +809,11 @@ public function getPageParameterMapping($modelno)
         // After a save, api_page_linking_data is the list the user kept. Do not
         // merge those legacy rows back in, or a removed page returns on refresh.
         $this->mergeProductApiPageRows($rows, $pageNames, $pageNoByName, $apiRows, $apiByParameter, $vendorPageMap);
+        // Only auto-attach V2 configs before the first page-linking save.
+        // Once linking is saved, Studio / Status must show only APIs the user
+        // added on model linking pages (otherwise unlinked APIs appear on Status).
+        $this->mergeV2ApiPageRows($rows, $pageNames, $pageNoByName, $modelno, $apiByParameter, $vendorPageMap, $removedPages);
     }
-    // New V2 APIs are created after page linking is saved. Add those parameters
-    // without putting a page the user removed back on the node.
-    $this->mergeV2ApiPageRows($rows, $pageNames, $pageNoByName, $modelno, $apiByParameter, $vendorPageMap, $removedPages);
 
     $this->fillMissingDeviceUiApiMetadataForRows($modelno, $apiByParameter, $rows);
 

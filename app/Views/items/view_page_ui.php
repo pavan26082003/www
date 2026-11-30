@@ -4731,7 +4731,8 @@ if (!function_exists('view_ui_icon')) {
     body[data-studio-theme-mode="dark"] .phone-shell .registered-interactive-kicker,
     body[data-studio-theme-mode="dark"] .phone-shell .segmented-option:not(.is-active) {
       background: transparent;
-      color: #94A3B8;
+      /* Brighter muted text so black-theme labels stay readable (AA). */
+      color: #CBD5E1;
       box-shadow: none;
     }
 
@@ -4817,6 +4818,18 @@ if (!function_exists('view_ui_icon')) {
       background: var(--ui-surface);
       border-color: var(--ui-border-color);
       color: var(--ui-text);
+    }
+
+    body[data-studio-theme-mode="dark"] .phone-shell .app-topbar {
+      background: var(--ui-header-bg, #020617);
+      color: var(--ui-header-fg, #FFFFFF);
+      border-bottom-color: rgba(255, 255, 255, 0.08);
+    }
+
+    body[data-studio-theme-mode="dark"] .phone-shell .slide-arrow {
+      background: var(--ui-shell, #0F172A);
+      color: #FFFFFF;
+      border-color: var(--ui-border-color, #334155);
     }
 
     body[data-studio-theme-mode="dark"] .phone-shell .param-group-card {
@@ -9749,6 +9762,11 @@ if (!function_exists('view_ui_icon')) {
                         }
                     }
                     if ($previewVisibleCount < 1) {
+                        // Keep indexes in sync so panel open/close and cards stay visible.
+                        $previewVisibleIndexes = [];
+                        foreach ($apiComponents as $previewIndex => $_previewComponent) {
+                            $previewVisibleIndexes[$previewIndex] = true;
+                        }
                         $previewVisibleCount = count($apiComponents);
                     }
                     $hasRelatedApiComponents = !empty($apiMeta) && is_array($apiMeta) && view_ui_api_ui_type_is_usable($apiMeta['ui_type'] ?? ($apiComponents[0]['ui_type'] ?? ''));
@@ -9904,22 +9922,34 @@ if (!function_exists('view_ui_icon')) {
                     $apiSourceLower = strtolower($apiSource);
                     $isGetStatusResponse = $isGetStatusParam && $apiSourceLower === 'response';
                     $isGetStatusCommand = $isGetStatusParam && $apiSourceLower === 'command';
-                    $openResponsePanel = false;
-                    $closeResponsePanel = false;
-                    if ($isGetStatusResponse) {
-                        $prevSource = $apiComponentIndex > 0
-                            ? strtolower(trim((string) ($apiComponents[$apiComponentIndex - 1]['ui_type_source'] ?? '')))
-                            : '';
-                        $nextSource = isset($apiComponents[$apiComponentIndex + 1])
-                            ? strtolower(trim((string) ($apiComponents[$apiComponentIndex + 1]['ui_type_source'] ?? '')))
-                            : '';
-                        $openResponsePanel = $prevSource !== 'response';
-                        $closeResponsePanel = $nextSource !== 'response';
-                    }
                     $getStatusCardClass = $isGetStatusResponse ? ' is-get-status-response' : ($isGetStatusCommand ? ' is-get-status-command' : '');
                     $isPreviewCollapsed = !isset($previewVisibleIndexes[$apiComponentIndex]);
                     if ($isPreviewCollapsed) {
                         continue;
+                    }
+                    // Open/close the response panel using only preview-visible siblings.
+                    // Collapsed response fields used to skip the open tag and break toggle HTML.
+                    $openResponsePanel = false;
+                    $closeResponsePanel = false;
+                    if ($isGetStatusResponse) {
+                        $prevVisibleIsResponse = false;
+                        for ($prevIdx = $apiComponentIndex - 1; $prevIdx >= 0; $prevIdx--) {
+                            if (!isset($previewVisibleIndexes[$prevIdx])) {
+                                continue;
+                            }
+                            $prevVisibleIsResponse = strtolower(trim((string) ($apiComponents[$prevIdx]['ui_type_source'] ?? ''))) === 'response';
+                            break;
+                        }
+                        $nextVisibleIsResponse = false;
+                        for ($nextIdx = $apiComponentIndex + 1, $compCount = count($apiComponents); $nextIdx < $compCount; $nextIdx++) {
+                            if (!isset($previewVisibleIndexes[$nextIdx])) {
+                                continue;
+                            }
+                            $nextVisibleIsResponse = strtolower(trim((string) ($apiComponents[$nextIdx]['ui_type_source'] ?? ''))) === 'response';
+                            break;
+                        }
+                        $openResponsePanel = !$prevVisibleIsResponse;
+                        $closeResponsePanel = !$nextVisibleIsResponse;
                     }
                     ?>
                     <?php if ($openResponsePanel): ?>
@@ -18895,6 +18925,16 @@ if (!function_exists('view_ui_icon')) {
     }
     // Preview paint mode only (does not mutate saved Studio themeMode / schema studioMode).
     function resolveDisplayThemeMode() {
+      // Design Studio live preview must follow Studio themeMode / presets.
+      try {
+        if (document.body && document.body.classList.contains('studio-open')) {
+          const studioMode = String((typeof currentTheme !== 'undefined' && currentTheme && currentTheme.themeMode) || '').toLowerCase();
+          if (studioMode === 'dark') return 'dark';
+          if (studioMode === 'light' || studioMode === 'ocean' || studioMode === 'nature' || studioMode === 'glass' || studioMode === 'pro') {
+            return 'light';
+          }
+        }
+      } catch (studioErr) {}
       const mode = resolveAccountAppearanceMode();
       if (mode === 'light' || mode === 'dark') {
         return mode;
@@ -21434,13 +21474,14 @@ if (!function_exists('view_ui_icon')) {
     function setGetStatusResponseOpen(panel, open) {
       if (!panel) return;
       const group = panel.closest('.param-group-card');
-      panel.classList.toggle('is-open', !!open);
-      panel.dataset.expanded = open ? '1' : '0';
-      if (group) group.classList.toggle('is-response-open', !!open);
+      const nextOpen = !!open;
+      panel.classList.toggle('is-open', nextOpen);
+      panel.dataset.expanded = nextOpen ? '1' : '0';
+      if (group) group.classList.toggle('is-response-open', nextOpen);
       if (!group) return;
       group.querySelectorAll('.param-card[data-get-status-command="1"]').forEach(function(card) {
-        const button = card.querySelector('.param-button, .elevated-action-btn, .power-button-ui, .action-dot');
-        if (button) button.setAttribute('aria-expanded', open ? 'true' : 'false');
+        const button = card.querySelector('.param-button, .elevated-action-btn, .power-button-ui, .action-dot, button');
+        if (button) button.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
       });
     }
 
@@ -21450,14 +21491,14 @@ if (!function_exists('view_ui_icon')) {
       document.addEventListener('click', function(event) {
         const commandCard = event.target.closest && event.target.closest('.param-card[data-get-status-command="1"]');
         if (!commandCard) return;
-        if (event.target.closest('.param-icon, [data-icon-picker-trigger]')) return;
-        const action = event.target.closest('button, .param-button, .elevated-action-btn, .power-button-ui, .action-dot');
-        if (!action || !commandCard.contains(action)) return;
-        if (action.classList && action.classList.contains('param-icon')) return;
+        // Icon picker / component edit must not toggle the response dropdown.
+        if (event.target.closest('.param-icon, [data-icon-picker-trigger], .param-component-edit, .param-meta')) return;
         const group = commandCard.closest('.param-group-card');
         const panel = group ? group.querySelector('.get-status-response-panel') : null;
         if (!panel) return;
-        setGetStatusResponseOpen(panel, !panel.classList.contains('is-open'));
+        // Whole command card toggles open/close (same as app onTap toggle:true).
+        event.preventDefault();
+        setGetStatusResponseOpen(panel, panel.dataset.expanded !== '1' && !panel.classList.contains('is-open'));
       }, true);
     }
 
@@ -22894,6 +22935,21 @@ if (!function_exists('view_ui_icon')) {
 
     function systemDisplayTheme(theme) {
       var source = theme || {};
+      // Studio live preview is WYSIWYG: paint Studio settings as authored.
+      // Outside Studio, account appearance still drives light/dark chrome.
+      var studioOpen = false;
+      try {
+        studioOpen = !!(document.body && document.body.classList.contains('studio-open'));
+      } catch (studioCheckErr) {
+        studioOpen = false;
+      }
+      if (studioOpen) {
+        var authoredMode = String(source.themeMode || 'dark').toLowerCase();
+        try {
+          window.__viewPagePreviewDark = authoredMode === 'dark';
+        } catch (eStudio) {}
+        return source;
+      }
       // Honor account appearance: light/dark force; system follows OS.
       // Never rewrite currentTheme — only the paint snapshot returned here.
       var dark = false;
@@ -23088,8 +23144,16 @@ if (!function_exists('view_ui_icon')) {
 
       queryPreviewAll('.brand-strip').forEach(function(brand) {
         brand.style.display = String(theme.brandVisible) === '0' ? 'none' : 'grid';
-        brand.style.background = '';
-        brand.style.color = '';
+        const brandDark = String(theme.themeMode || '').toLowerCase() === 'dark' || cssColorIsDark(theme.backgroundColor || '');
+        if (brandDark) {
+          brand.style.background = theme.cardColor || theme.shellColor || '#1E293B';
+          brand.style.color = theme.textColor || '#F8FAFC';
+          brand.style.borderColor = theme.borderColor || '#334155';
+        } else {
+          brand.style.background = '';
+          brand.style.color = '';
+          brand.style.borderColor = '';
+        }
         brand.style.boxShadow = '';
       });
 
@@ -23127,6 +23191,47 @@ if (!function_exists('view_ui_icon')) {
 
       queryPreviewAll('.progress-shell, .slider-controls').forEach(function(nav) {
         nav.style.display = String(theme.pageNavigatorVisible) === '0' ? 'none' : '';
+      });
+      // Black/dark theme: force pager chrome to surface colors (base CSS defaults are light).
+      const pagerDark = String(theme.themeMode || '').toLowerCase() === 'dark' || cssColorIsDark(theme.backgroundColor || '');
+      queryPreviewAll('.slider-controls').forEach(function(nav) {
+        if (pagerDark) {
+          nav.style.background = theme.cardColor || theme.shellColor || '#1E293B';
+          nav.style.borderColor = theme.borderColor || '#334155';
+          nav.style.color = theme.textColor || '#F8FAFC';
+        } else {
+          nav.style.removeProperty('background');
+          nav.style.removeProperty('border-color');
+          nav.style.removeProperty('color');
+        }
+      });
+      queryPreviewAll('.slide-arrow').forEach(function(arrow) {
+        if (pagerDark) {
+          arrow.style.background = theme.shellColor || theme.topbarColor || '#0F172A';
+          arrow.style.color = '#FFFFFF';
+          arrow.style.borderColor = theme.borderColor || '#334155';
+        } else {
+          arrow.style.removeProperty('background');
+          arrow.style.removeProperty('color');
+          arrow.style.removeProperty('border-color');
+        }
+      });
+      queryPreviewAll('.page-button').forEach(function(button) {
+        if (!pagerDark) {
+          button.style.removeProperty('background');
+          button.style.removeProperty('color');
+          button.style.removeProperty('border-color');
+          return;
+        }
+        if (button.classList.contains('is-active')) {
+          button.style.background = theme.accentColor || '#60A5FA';
+          button.style.color = '#FFFFFF';
+          button.style.borderColor = theme.accentColor || '#60A5FA';
+        } else {
+          button.style.background = theme.cardColor || '#1E293B';
+          button.style.color = '#CBD5E1';
+          button.style.borderColor = theme.borderColor || '#334155';
+        }
       });
 
       queryPreviewAll('.footer-actions').forEach(function(footer) {
@@ -23369,18 +23474,25 @@ if (!function_exists('view_ui_icon')) {
       const mode = String((theme && theme.themeMode) || '').toLowerCase();
       const pageBg = (theme && theme.backgroundColor) || '#F8FAFC';
       const configuredTopbar = (theme && theme.topbarColor) || '#0F172A';
-      // Light surfaces use a light app bar (mock); dark surfaces keep the topbar color.
-      const preferLightBar = mode === 'light' || mode === 'pro' || mode === 'ocean' || !cssColorIsDark(pageBg);
+      const pageIsDark = cssColorIsDark(pageBg);
+      // Studio Dark must keep a dark app bar. Do not treat muted secondaryColor
+      // (#64748B) as a light-bar signal — that washed the black theme header beige.
+      const isDarkMode = mode === 'dark' || (mode !== 'light' && mode !== 'pro' && mode !== 'ocean' && mode !== 'nature' && mode !== 'glass' && pageIsDark);
+      const preferLightBar = !isDarkMode && (
+        mode === 'light' || mode === 'pro' || mode === 'ocean' || mode === 'nature' || mode === 'glass' || !pageIsDark
+      );
       const topbarBg = (preferLightBar && cssColorIsDark(configuredTopbar))
         ? ((theme && theme.shellColor) || pageBg || '#FFFFFF')
-        : configuredTopbar;
-      const dark = cssColorIsDark(topbarBg);
+        : (isDarkMode ? (configuredTopbar || '#020617') : configuredTopbar);
+      const dark = isDarkMode || cssColorIsDark(topbarBg);
       const accent = (theme && theme.accentColor) || (dark ? '#60A5FA' : '#3B82F6');
+      // Header gradient end stays near the topbar/shell — never the UI secondary slate.
+      const headerSecondary = dark
+        ? ((theme && theme.shellColor) || (theme && theme.gradientColor) || topbarBg)
+        : topbarBg;
       return {
         backgroundColor: topbarBg,
-        secondaryColor: dark
-          ? ((theme && theme.secondaryColor) || topbarBg)
-          : topbarBg,
+        secondaryColor: headerSecondary,
         titleColor: dark ? '#FFFFFF' : ((theme && theme.textColor) || '#0F172A'),
         // Device id under the page title stays accent blue in both themes.
         subtitleColor: accent,
@@ -23401,7 +23513,11 @@ if (!function_exists('view_ui_icon')) {
       if (!chrome.isDark) {
         return chrome.backgroundColor;
       }
-      return 'linear-gradient(145deg, ' + chrome.backgroundColor + ', ' + chrome.secondaryColor + '), ' + chrome.backgroundColor;
+      // Subtle dark-on-dark gradient only (topbar → shell), never slate secondary.
+      if (String(chrome.secondaryColor || '').toLowerCase() === String(chrome.backgroundColor || '').toLowerCase()) {
+        return chrome.backgroundColor;
+      }
+      return 'linear-gradient(145deg, ' + chrome.backgroundColor + ' 0%, ' + chrome.secondaryColor + ' 100%)';
     }
 
     function formatColorDisplay(value) {
@@ -25957,7 +26073,8 @@ if (!function_exists('view_ui_icon')) {
           'Header scan on wifiNetworkPicker opens wifiProvisioning.screens.qrScanner. App must call actions.openScanner / nativeLibraries.scan to open the camera QR page.',
           'Never persist accessToken, routerPassword, or devicePop. dataSources.wifiConfig is post-provision status only.',
           'After provisioning success, enable mqtt/deviceCommands and bind live control through state.parameters.',
-          'extensions.serverDrivenUi is optional/legacy — productionReady is based on ui.widgetTree.'
+          'extensions.serverDrivenUi is optional/legacy — productionReady is based on ui.widgetTree.',
+          'Get Status (app developer): Command controls expose component.props.revealsResponse + revealBinding and an onTap action { type:"update", binding:"state.getStatusResponse.<slug>.open", toggle:true }. On every tap flip that boolean (do not only set true). Response controls use visibleWhen / revealBinding and start with state.getStatusResponse.<slug>.open = false. Do not collapse the command tap target.'
         ]
       };
       schema.extensions.notes = 'v4 device-ui contract: production Flutter renders ui.widgetTree. extensions.serverDrivenUi is not the production entry (rendererContract.productionReady tracks ui.widgetTree).';
@@ -26301,20 +26418,34 @@ if (!function_exists('view_ui_icon')) {
       const scanApiUrlWithNode = buildScanApiUrlForStudio();
       const deviceConnectivity = getDeviceConnectivityState();
       const deviceNodeDetails = buildSchemaNodeDetails(resolvedNodeId, deviceConfig, deviceConnectivity);
+      const formatLinkedPageTitle = function(pageNo, pageName) {
+        const name = String(pageName || '').trim();
+        const no = String(pageNo || '').trim() || '1';
+        if (/^page\s*\d+/i.test(name)) {
+          return name;
+        }
+        return 'Page ' + no + '. ' + (name || 'Operation');
+      };
       const navigationPages = controlsBundle.pages.map(function(page) {
         const pageControls = controlsBundle.controls.filter(function(control) {
-          return String(control.pageNo) === String(page.pageNo);
+          return String(control.pageNo) === String(page.pageNo)
+            && control.visible !== false
+            && control.parserOnly !== true
+            && !isParserOnlySchemaControl(control);
         });
+        // Exclusive ids for this page only — never reuse another page's controls.
+        const exclusiveIds = pageControls.map(function(control) { return control.id; });
         // Subtitle is model only — page title already carries PageN.Name (avoid duplicate header line).
         const pageSubtitle = modelNo || 'Model UI';
-        const renderableCount = Array.isArray(page.controlIds) ? page.controlIds.length : pageControls.length;
+        const renderableCount = exclusiveIds.length;
         return {
           id: page.id,
           pageNo: page.pageNo,
-          title: page.title,
+          title: formatLinkedPageTitle(page.pageNo, page.title),
+          pageName: page.title,
           index: page.index,
           widgetId: 'page_slide_' + page.index,
-          controlIds: page.controlIds,
+          controlIds: exclusiveIds,
           controlCount: renderableCount,
           subtitle: pageSubtitle,
           heroSummary: renderableCount + ' controls linked to Page ' + page.pageNo,
@@ -26466,20 +26597,21 @@ if (!function_exists('view_ui_icon')) {
         }, isReadOnlyControl ? { disabled: { opacity: 1, color: styles.textColor || currentTheme.textColor, textColor: styles.textColor || currentTheme.textColor } } : {}), children);
       };
 
-      const seenPageTitles = {};
+      // Build one slide per navigation page (linked mapping). Prefer exclusive
+      // controlIds from navigationPages so the app never repeats Status controls.
       const pageNodes = [];
-      Array.from(document.querySelectorAll('.page-slide')).forEach(function(slide, pageIndex) {
-        const pageNo = slide.dataset.pageNo || String(pageIndex + 1);
-        const pageName = slide.dataset.pageTitle || ('Page ' + pageNo);
-        const titleKey = String(pageName).trim().toLowerCase();
-        if (seenPageTitles[titleKey]) return;
-        seenPageTitles[titleKey] = true;
+      navigationPages.forEach(function(pageMeta, pageIndex) {
+        const pageNo = String(pageMeta.pageNo || (pageIndex + 1));
+        const pageName = String(pageMeta.pageName || pageMeta.title || ('Page ' + pageNo));
         const pageControls = controlsBundle.controls.filter(function(control) {
           return String(control.pageNo) === String(pageNo)
             && control.visible !== false
             && control.parserOnly !== true
             && !isParserOnlySchemaControl(control);
         });
+        const controlIds = Array.isArray(pageMeta.controlIds) && pageMeta.controlIds.length
+          ? pageMeta.controlIds.slice()
+          : pageControls.map(function(control) { return control.id; });
         pageNodes.push(node('column', 'page_slide_' + pageNodes.length, {
           width: 'matchParent',
           crossAxisAlignment: 'stretch',
@@ -26498,8 +26630,8 @@ if (!function_exists('view_ui_icon')) {
             source: 'controls',
             pageNo: pageNo,
             pageId: 'page_' + pageNo,
-            controlIds: pageControls.map(function(control) { return control.id; }),
-            controlCount: pageControls.length,
+            controlIds: controlIds,
+            controlCount: controlIds.length,
             width: 'matchParent',
             shrinkWrap: true,
             physics: 'neverScrollable',
@@ -26701,8 +26833,9 @@ if (!function_exists('view_ui_icon')) {
                   borderRadius: 999,
                   border: border(1, 'rgba(106,142,174,0.28)')
                 }, [iconNode('prev_slide_icon', 'arrow-left', '#FFFFFF', 20)]),
-                node('listView', 'page_buttons', { width: 'expanded', scrollDirection: 'horizontal', spacing: 8, itemCount: navigationPages.length }, {}, navigationPages.map(function(_, index) {
-                  return buttonNode('page_button_' + index, 'Page ' + (index + 1), [action('onTap', 'update', 'activePageIndex=' + index)], {
+                node('listView', 'page_buttons', { width: 'expanded', scrollDirection: 'horizontal', spacing: 8, itemCount: navigationPages.length }, {}, navigationPages.map(function(pageMeta, index) {
+                  const pageButtonNo = String((pageMeta && pageMeta.pageNo) || (index + 1));
+                  return buttonNode('page_button_' + index, 'Page ' + pageButtonNo, [action('onTap', 'update', 'activePageIndex=' + index)], {
                     minWidth: 34,
                     height: 34,
                     padding: edge(0, 10, 0, 10),
@@ -26710,8 +26843,10 @@ if (!function_exists('view_ui_icon')) {
                     backgroundColor: index === activeIndex ? currentTheme.accentColor : currentTheme.cardColor,
                     gradient: index === activeIndex ? { type: 'linear', begin: 'topLeft', end: 'bottomRight', colors: [currentTheme.secondaryColor, currentTheme.accentColor] } : null,
                     borderRadius: 999,
-                    border: border(1, index === activeIndex ? currentTheme.accentColor : 'rgba(106,142,174,0.28)')
-                  }, [textNode('page_button_text_' + index, String(index + 1), textStyle(13, 900, index === activeIndex ? '#FFFFFF' : currentTheme.textColor, 1), 1)]);
+                    border: border(1, index === activeIndex ? currentTheme.accentColor : 'rgba(106,142,174,0.28)'),
+                    pageNo: pageButtonNo,
+                    pageIndex: index
+                  }, [textNode('page_button_text_' + index, pageButtonNo, textStyle(13, 900, index === activeIndex ? '#FFFFFF' : currentTheme.textColor, 1), 1)]);
                 })),
                 buttonNode('next_slide_button', 'Next page', [action('onTap', 'update', 'activePageIndex=min(activePageIndex+1,pages.length-1)')], {
                   width: 44,
@@ -28086,7 +28221,9 @@ if (!function_exists('view_ui_icon')) {
       button.addEventListener('click', function() {
         currentTheme = Object.assign({}, currentTheme, themePresets[button.dataset.preset] || {});
         syncInputsFromTheme();
-        applyTheme(currentTheme);
+        syncThemeColorLabels();
+        // Re-init components so dark/light slider shells + header chrome repaint fully.
+        applyTheme(currentTheme, { reinitializeComponents: true });
         generateSchema();
         setStudioStatus('Preset applied. Save changes to keep it.');
         commitThemeHistoryRecord();

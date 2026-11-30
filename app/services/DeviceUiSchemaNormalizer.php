@@ -125,6 +125,7 @@ class DeviceUiSchemaNormalizer
         $schema = self::normalizeControlContracts($schema);
         // Get Status: response starts collapsed; command toggles state.getStatusResponse.*.open.
         $schema = self::applyGetStatusRevealContract($schema);
+        $schema = self::attachGetStatusDeveloperNotes($schema);
         // Brand/info title = product/model identity — never live node nicknames.
         $schema = self::applyDisplayModelIdentity($schema, $modelNo);
         // Controls commit on change; hide footer Save Changes for all models.
@@ -192,8 +193,8 @@ class DeviceUiSchemaNormalizer
             $schema['meta'] = [];
         }
         // Authoritative build stamp for app gating. schemaBuildVersion mirrors it.
-        $schema['meta']['normalizerBuild'] = '2026-11-27.1';
-        $schema['meta']['schemaBuildVersion'] = '2026-11-27.1';
+        $schema['meta']['normalizerBuild'] = '2026-11-30.1';
+        $schema['meta']['schemaBuildVersion'] = '2026-11-30.1';
         $schema['meta']['writeContract'] = self::writeTransportContractDoc();
         // Linked Studio pages are the only screens. Drop device-only pages and
         // a second copy of the same page title before the app reads the schema.
@@ -4071,11 +4072,39 @@ class DeviceUiSchemaNormalizer
             }, $newPages);
         }
         if (isset($schema['state']) && is_array($schema['state'])) {
-            if (!empty($newPages) && !in_array($schema['state']['activePageId'] ?? '', $pageIds, true)) {
-                $schema['state']['activePageId'] = $newPages[0]['id'];
-                $schema['state']['activePageNo'] = $newPages[0]['pageNo'];
-                $schema['state']['activePageName'] = $newPages[0]['title'];
-                $schema['state']['activePageIndex'] = 0;
+            if (!empty($newPages)) {
+                $first = $newPages[0];
+                $firstNo = trim((string) ($first['pageNo'] ?? '1'));
+                $firstTitle = trim((string) ($first['title'] ?? ''));
+                if ($firstTitle === '' || !preg_match('/^page\s*\d+/i', $firstTitle)) {
+                    $firstTitle = 'Page ' . ($firstNo !== '' ? $firstNo : '1') . '. ' . ($firstTitle !== '' ? $firstTitle : 'Operation');
+                }
+                // Keep title/pager in sync with the first linked page (index 0).
+                if (!in_array($schema['state']['activePageId'] ?? '', $pageIds, true)
+                    || (string) ($schema['state']['activePageIndex'] ?? '') === ''
+                ) {
+                    $schema['state']['activePageId'] = $first['id'];
+                    $schema['state']['activePageNo'] = $firstNo;
+                    $schema['state']['activePageName'] = $firstTitle;
+                    $schema['state']['activePageIndex'] = 0;
+                } else {
+                    // Re-align the active title to the active index's pageNo so the
+                    // app never shows "Page 2..." while pager button 1 is selected.
+                    $activeIndex = (int) ($schema['state']['activePageIndex'] ?? 0);
+                    if ($activeIndex < 0 || $activeIndex >= count($newPages)) {
+                        $activeIndex = 0;
+                    }
+                    $active = $newPages[$activeIndex];
+                    $activeNo = trim((string) ($active['pageNo'] ?? '1'));
+                    $activeTitle = trim((string) ($active['title'] ?? ''));
+                    if ($activeTitle === '' || !preg_match('/^page\s*\d+/i', $activeTitle)) {
+                        $activeTitle = 'Page ' . ($activeNo !== '' ? $activeNo : '1') . '. ' . ($activeTitle !== '' ? $activeTitle : 'Operation');
+                    }
+                    $schema['state']['activePageId'] = $active['id'] ?? ('page_' . $activeNo);
+                    $schema['state']['activePageNo'] = $activeNo;
+                    $schema['state']['activePageName'] = $activeTitle;
+                    $schema['state']['activePageIndex'] = $activeIndex;
+                }
             }
             if (isset($schema['state']['pages']) && is_array($schema['state']['pages'])) {
                 $schema['state']['pages'] = $newPages;
@@ -4104,9 +4133,197 @@ class DeviceUiSchemaNormalizer
                 $schema['ui']['widgetTree'],
                 $pageTitle
             );
+            // Final pass: every linked page gets its own slide + exclusive controlIds.
+            // Prevents the app from painting the same Status controls on every pager button.
+            $schema['ui']['widgetTree'] = self::syncWidgetTreePagePartitions(
+                $schema['ui']['widgetTree'],
+                $newPages,
+                $idsByPage,
+                $pageTitle
+            );
         }
 
         return $schema;
+    }
+
+    /**
+     * Ensure ui.widgetTree page_slider has one slide per linked page and each
+     * schemaControlList.controlIds matches that page only. Does not change
+     * controls[] fields or parameter bindings.
+     *
+     * @param array $widgetTree
+     * @param array $pages schema.pages
+     * @param array $idsByPage pageNo => control id list
+     * @param array $pageTitle pageNo => title
+     * @return array
+     */
+    public static function syncWidgetTreePagePartitions(array $widgetTree, array $pages, array $idsByPage, array $pageTitle)
+    {
+        if ($pages === []) {
+            return $widgetTree;
+        }
+
+        $orderedPageNos = [];
+        foreach ($pages as $page) {
+            if (!is_array($page)) {
+                continue;
+            }
+            $pageNo = trim((string) ($page['pageNo'] ?? ''));
+            if ($pageNo === '') {
+                continue;
+            }
+            $orderedPageNos[] = $pageNo;
+            if (!isset($pageTitle[$pageNo])) {
+                $pageTitle[$pageNo] = trim((string) ($page['title'] ?? ('Page ' . $pageNo)));
+            }
+            if (!isset($idsByPage[$pageNo])) {
+                $idsByPage[$pageNo] = array_values($page['controlIds'] ?? []);
+            }
+        }
+        if ($orderedPageNos === []) {
+            return $widgetTree;
+        }
+
+        if (!self::widgetTreeHasId($widgetTree, 'page_slider')) {
+            $widgetTree = self::ensurePageSliderShell($widgetTree);
+        }
+
+        $slides = [];
+        foreach ($orderedPageNos as $index => $pageNo) {
+            $ids = array_values($idsByPage[$pageNo] ?? []);
+            $title = (string) ($pageTitle[$pageNo] ?? ('Page ' . $pageNo));
+            $slides[] = [
+                'type' => 'column',
+                'id' => 'page_slide_' . $index,
+                'properties' => [
+                    'width' => 'matchParent',
+                    'crossAxisAlignment' => 'stretch',
+                    'pageId' => 'page_' . $pageNo,
+                    'pageNo' => (string) $pageNo,
+                    'pageName' => $title,
+                    'isActive' => $index === 0,
+                    'visibility' => true,
+                    'scrollable' => true,
+                ],
+                'children' => [[
+                    'type' => 'schemaControlList',
+                    'id' => 'param_list_' . $index,
+                    'properties' => [
+                        'renderMode' => 'schemaControls',
+                        'source' => 'controls',
+                        'pageNo' => (string) $pageNo,
+                        'pageId' => 'page_' . $pageNo,
+                        'controlIds' => $ids,
+                        'controlCount' => count($ids),
+                        'width' => 'matchParent',
+                        'shrinkWrap' => true,
+                        'physics' => 'neverScrollable',
+                        'scrollDirection' => 'vertical',
+                        'spacing' => 0,
+                    ],
+                    'children' => [],
+                ]],
+            ];
+        }
+
+        $widgetTree = self::replacePageSliderChildren($widgetTree, $slides);
+        $widgetTree = self::syncPageButtonCount($widgetTree, count($slides));
+
+        return $widgetTree;
+    }
+
+    private static function ensurePageSliderShell(array $widgetTree)
+    {
+        $slider = [
+            'type' => 'listView',
+            'id' => 'page_slider',
+            'properties' => [
+                'scrollDirection' => 'horizontal',
+                'physics' => 'page',
+                'activeIndexBinding' => 'state.activePageIndex',
+                'itemExtent' => '100%',
+            ],
+            'children' => [],
+        ];
+
+        return self::insertNodeNearPhoneShell($widgetTree, $slider);
+    }
+
+    private static function insertNodeNearPhoneShell(array $node, array $insert)
+    {
+        $id = (string) ($node['id'] ?? '');
+        if ($id === 'slider_shell' || $id === 'phone_shell_column' || $id === 'phone_shell') {
+            if (!isset($node['children']) || !is_array($node['children'])) {
+                $node['children'] = [];
+            }
+            $hasSlider = false;
+            foreach ($node['children'] as $child) {
+                if (is_array($child) && (string) ($child['id'] ?? '') === 'page_slider') {
+                    $hasSlider = true;
+                    break;
+                }
+            }
+            if (!$hasSlider) {
+                $node['children'][] = $insert;
+            }
+
+            return $node;
+        }
+        if (!isset($node['children']) || !is_array($node['children'])) {
+            return $node;
+        }
+        foreach ($node['children'] as $index => $child) {
+            if (is_array($child)) {
+                $node['children'][$index] = self::insertNodeNearPhoneShell($child, $insert);
+            }
+        }
+
+        return $node;
+    }
+
+    private static function replacePageSliderChildren(array $node, array $slides)
+    {
+        if ((string) ($node['id'] ?? '') === 'page_slider') {
+            $node['children'] = array_values($slides);
+
+            return $node;
+        }
+        if (!isset($node['children']) || !is_array($node['children'])) {
+            return $node;
+        }
+        foreach ($node['children'] as $index => $child) {
+            if (is_array($child)) {
+                $node['children'][$index] = self::replacePageSliderChildren($child, $slides);
+            }
+        }
+
+        return $node;
+    }
+
+    private static function syncPageButtonCount(array $node, $pageCount)
+    {
+        $pageCount = max(0, (int) $pageCount);
+        if ((string) ($node['id'] ?? '') === 'page_buttons') {
+            $children = isset($node['children']) && is_array($node['children']) ? $node['children'] : [];
+            if (count($children) > $pageCount) {
+                $node['children'] = array_slice($children, 0, $pageCount);
+            }
+            if (isset($node['properties']) && is_array($node['properties'])) {
+                $node['properties']['itemCount'] = $pageCount;
+            }
+
+            return $node;
+        }
+        if (!isset($node['children']) || !is_array($node['children'])) {
+            return $node;
+        }
+        foreach ($node['children'] as $index => $child) {
+            if (is_array($child)) {
+                $node['children'][$index] = self::syncPageButtonCount($child, $pageCount);
+            }
+        }
+
+        return $node;
     }
 
     /**
@@ -4347,10 +4564,23 @@ class DeviceUiSchemaNormalizer
                 if (!is_array($frames)) {
                     continue;
                 }
+                // Linked Studio titles are the only screens the app may open.
+                // Keeping every platform page (Device Communication / Page1 /
+                // Status) here reintroduced unlinked screens and made both
+                // pager buttons render the same Status controls.
                 if (isset($allowedTitles[$key])) {
                     $kept[$allowedTitles[$key]] = $frames;
                 } elseif ($platform !== null) {
-                    $kept[$platform] = $frames;
+                    foreach ($allowedTitles as $allowedTitle) {
+                        $allowedCompact = preg_replace('/\s+/', '', strtolower(trim((string) $allowedTitle)));
+                        if ($allowedCompact === $compact
+                            || ($platform === 'Status' && ($allowedCompact === 'status' || $allowedCompact === 'status.operation'))
+                            || strcasecmp((string) $allowedTitle, (string) $platform) === 0
+                        ) {
+                            $kept[$allowedTitle] = $frames;
+                            break;
+                        }
+                    }
                 }
             }
             foreach ($allowedTitles as $title) {
@@ -6623,11 +6853,11 @@ class DeviceUiSchemaNormalizer
                 if (!$hasComponentReveal) {
                     $control['component']['events'][] = $revealEvent;
                 }
+                // Command stays visible; only response controls are collapsed.
+                // collapsed/initiallyExpanded on the command hid the tap target in app.
                 $control['component']['props'] = array_merge($control['component']['props'], [
                     'revealsResponse' => true,
                     'revealBinding' => $revealBinding,
-                    'initiallyExpanded' => false,
-                    'collapsed' => true,
                 ]);
             }
 
@@ -6656,6 +6886,77 @@ class DeviceUiSchemaNormalizer
             && isset($schema['controls']) && is_array($schema['controls'])) {
             self::rewriteGetStatusWidgetTree($schema['ui']['widgetTree'], $schema['controls']);
         }
+
+        return $schema;
+    }
+
+    /**
+     * Additive app-developer notes only. Does not change controls, parameters,
+     * or schema key structure — appends guidance under existing meta/extensions.
+     */
+    private static function attachGetStatusDeveloperNotes(array $schema)
+    {
+        $hasGetStatus = false;
+        if (!empty($schema['state']['getStatusResponse']) && is_array($schema['state']['getStatusResponse'])) {
+            $hasGetStatus = true;
+        }
+        if (!$hasGetStatus && !empty($schema['controls']) && is_array($schema['controls'])) {
+            foreach ($schema['controls'] as $control) {
+                if (!is_array($control)) {
+                    continue;
+                }
+                $name = self::firstNonEmpty(
+                    isset($control['parameterName']) ? $control['parameterName'] : null,
+                    isset($control['parameter']) ? $control['parameter'] : null,
+                    isset($control['label']) ? $control['label'] : null,
+                    isset($control['name']) ? $control['name'] : null
+                );
+                if (self::isGetStatusParameterName($name)) {
+                    $hasGetStatus = true;
+                    break;
+                }
+            }
+        }
+        if (!$hasGetStatus) {
+            return $schema;
+        }
+
+        $notes = [
+            'Get Status command onTap must TOGGLE state.getStatusResponse.<slug>.open (action.toggle=true). Setting true once will open but never close.',
+            'Response fields use visibleWhen / revealBinding against that same boolean and start closed (open=false).',
+            'Do not collapse or hide the command control; only response payload starts collapsed.',
+            'Process both the device send action and the reveal update action on the same tap when both are present.',
+        ];
+
+        if (!isset($schema['meta']) || !is_array($schema['meta'])) {
+            $schema['meta'] = [];
+        }
+        $existingMeta = isset($schema['meta']['developerInstructions']) && is_array($schema['meta']['developerInstructions'])
+            ? $schema['meta']['developerInstructions']
+            : [];
+        foreach ($notes as $note) {
+            if (!in_array($note, $existingMeta, true)) {
+                $existingMeta[] = $note;
+            }
+        }
+        $schema['meta']['developerInstructions'] = $existingMeta;
+
+        if (!isset($schema['extensions']) || !is_array($schema['extensions'])) {
+            $schema['extensions'] = [];
+        }
+        if (!isset($schema['extensions']['flutter']) || !is_array($schema['extensions']['flutter'])) {
+            $schema['extensions']['flutter'] = [];
+        }
+        $render = isset($schema['extensions']['flutter']['renderInstructions'])
+            && is_array($schema['extensions']['flutter']['renderInstructions'])
+            ? $schema['extensions']['flutter']['renderInstructions']
+            : [];
+        foreach ($notes as $note) {
+            if (!in_array($note, $render, true)) {
+                $render[] = $note;
+            }
+        }
+        $schema['extensions']['flutter']['renderInstructions'] = $render;
 
         return $schema;
     }
@@ -6710,11 +7011,17 @@ class DeviceUiSchemaNormalizer
                     if (!isset($node['properties']['props']) || !is_array($node['properties']['props'])) {
                         $node['properties']['props'] = [];
                     }
+                    // Command/tap target must remain expanded so the app can toggle
+                    // state.getStatusResponse.*.open on each onTap (toggle:true).
                     $node['properties']['props']['revealsResponse'] = true;
                     $node['properties']['props']['revealBinding'] = $props['revealBinding'] ?? null;
-                    $node['properties']['initiallyExpanded'] = false;
-                    $node['properties']['collapsed'] = true;
-                    $node['expanded'] = false;
+                    unset(
+                        $node['properties']['initiallyExpanded'],
+                        $node['properties']['collapsed'],
+                        $node['expanded'],
+                        $node['properties']['props']['initiallyExpanded'],
+                        $node['properties']['props']['collapsed']
+                    );
                 }
                 break;
             }
