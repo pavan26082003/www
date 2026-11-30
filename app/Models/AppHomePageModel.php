@@ -101,8 +101,8 @@ class AppHomePageModel
     {
         return array(
             'header' => array(
-                'title' => 'One Intelligent Ecosystem',
-                'subtitle' => 'Connected intelligence',
+                'title' => self::HOME_BRAND_TITLE,
+                'subtitle' => self::HOME_BRAND_SUBTITLE,
             ),
             'welcome' => array(
                 'greeting' => 'Welcome back',
@@ -542,6 +542,17 @@ class AppHomePageModel
         return $gridId;
     }
 
+    /** Layout / form value (single line, with spaces). */
+    private const HOME_BRAND_TITLE = 'One Intelligent Ecosystem';
+
+    /**
+     * Flutter homeHeader title.text — line break after "One Intelligent".
+     * Must stay in sync with HOME_BRAND_TITLE_DISPLAY in app_home_schema.js.
+     */
+    private const HOME_BRAND_TITLE_DISPLAY = "One Intelligent\nEcosystem";
+
+    private const HOME_BRAND_SUBTITLE = 'Connected intelligence';
+
     private function stripUnwantedHomeHeader(string $value): string
     {
         $value = trim($value);
@@ -556,6 +567,16 @@ class AppHomePageModel
         }
 
         return $value;
+    }
+
+    /**
+     * True when text is the eFactor home brand title in any spacing/newline form
+     * (e.g. "One\nIntelligent Ecosystem", "OneIntelligent Ecosystem").
+     */
+    private function isHomeBrandTitleText(string $value): bool
+    {
+        $compact = preg_replace('/\s+/u', '', $value);
+        return is_string($compact) && strcasecmp($compact, 'OneIntelligentEcosystem') === 0;
     }
 
     /**
@@ -582,8 +603,14 @@ class AppHomePageModel
             'Efactor QuickMart',
             'Efactor picks for you',
         );
-        if ($title === '' || in_array($title, $legacyTitles, true)) {
-            $title = 'One Intelligent Ecosystem';
+        // Collapse newlines for legacy / brand matching; keep layout form as single-line.
+        $titleCollapsed = trim((string) preg_replace('/\s+/u', ' ', str_replace(array("\r\n", "\r", "\n"), ' ', $title)));
+        if (
+            $title === ''
+            || in_array($titleCollapsed, $legacyTitles, true)
+            || $this->isHomeBrandTitleText($title)
+        ) {
+            $title = self::HOME_BRAND_TITLE;
         }
 
         $legacySubtitles = array(
@@ -596,13 +623,100 @@ class AppHomePageModel
             'Deliver to your door',
         );
         if ($subtitle === '' || in_array($subtitle, $legacySubtitles, true)) {
-            $subtitle = 'Connected intelligence';
+            $subtitle = self::HOME_BRAND_SUBTITLE;
         }
 
         $header['title'] = $title;
         $header['subtitle'] = $subtitle;
 
         return $header;
+    }
+
+    /**
+     * Serve-time fix: force Flutter-facing home brand title line break for every
+     * saved schema without changing component structure or other keys.
+     * Patches home-header.title.text, meta.title, layoutSnapshot.header.title
+     * and keeps appearance.titleMaxLines = 2 when appearance is present.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    public function normalizeHomeHeaderTitleForClient(array $schema): array
+    {
+        $display = self::HOME_BRAND_TITLE_DISPLAY;
+
+        if (isset($schema['components']['home-header']) && is_array($schema['components']['home-header'])) {
+            $header =& $schema['components']['home-header'];
+
+            if (isset($header['title']) && is_array($header['title'])) {
+                $current = (string) ($header['title']['text'] ?? '');
+                if ($current === '' || $this->isHomeBrandTitleText($current)) {
+                    $header['title']['text'] = $display;
+                }
+                // Preserve existing maxLines/softWrap; only fill when missing.
+                if (!array_key_exists('maxLines', $header['title'])) {
+                    $header['title']['maxLines'] = 2;
+                }
+                if (!array_key_exists('softWrap', $header['title'])) {
+                    $header['title']['softWrap'] = true;
+                }
+            }
+
+            if (isset($header['subtitle']) && is_array($header['subtitle'])) {
+                $sub = (string) ($header['subtitle']['text'] ?? '');
+                if ($sub === '') {
+                    $header['subtitle']['text'] = self::HOME_BRAND_SUBTITLE;
+                }
+            }
+
+            if (isset($header['appearance']) && is_array($header['appearance'])) {
+                $header['appearance']['titleMaxLines'] = 2;
+            }
+            unset($header);
+        }
+
+        if (isset($schema['meta']) && is_array($schema['meta'])) {
+            $metaTitle = (string) ($schema['meta']['title'] ?? '');
+            if ($metaTitle === '' || $this->isHomeBrandTitleText($metaTitle)) {
+                $schema['meta']['title'] = $display;
+            }
+
+            if (
+                isset($schema['meta']['layoutSnapshot'])
+                && is_array($schema['meta']['layoutSnapshot'])
+                && isset($schema['meta']['layoutSnapshot']['header'])
+                && is_array($schema['meta']['layoutSnapshot']['header'])
+            ) {
+                $snapTitle = (string) ($schema['meta']['layoutSnapshot']['header']['title'] ?? '');
+                if ($snapTitle === '' || $this->isHomeBrandTitleText($snapTitle)) {
+                    $schema['meta']['layoutSnapshot']['header']['title'] = $display;
+                }
+                $snapSub = (string) ($schema['meta']['layoutSnapshot']['header']['subtitle'] ?? '');
+                if ($snapSub === '') {
+                    $schema['meta']['layoutSnapshot']['header']['subtitle'] = self::HOME_BRAND_SUBTITLE;
+                }
+            }
+        }
+
+        // Keep i18n brand title in sync when present (same string only; no new keys).
+        if (isset($schema['localization']['resources']) && is_array($schema['localization']['resources'])) {
+            foreach ($schema['localization']['resources'] as $locale => $bundle) {
+                if (!is_array($bundle)) {
+                    continue;
+                }
+                foreach (array('home.brandTitle', 'home.title') as $key) {
+                    if (!array_key_exists($key, $bundle)) {
+                        continue;
+                    }
+                    $locTitle = (string) $bundle[$key];
+                    if ($locTitle === '' || $this->isHomeBrandTitleText($locTitle)) {
+                        $schema['localization']['resources'][$locale][$key] = $display;
+                    }
+                }
+            }
+        }
+
+        return $schema;
     }
 
     /**
@@ -1079,6 +1193,7 @@ class AppHomePageModel
             $schema = $this->prepareExploreNavItemForClient($schema);
             $schema = $this->attachProfilePhotoOptions($schema, $userId);
             $schema = $this->applyAccountAppearanceToSchema($schema, $userId);
+            $schema = $this->normalizeHomeHeaderTitleForClient($schema);
 
             return \App\Libraries\AppHomeSchemaSigner::attachSignature($schema);
         } catch (\Throwable $e) {
@@ -1094,6 +1209,7 @@ class AppHomePageModel
                 $data = $this->prepareApplicationsOpenUrlForClient($data, $userId);
                 $data = $this->prepareExploreNavItemForClient($data);
                 $data = $this->attachProfilePhotoOptions($data, $userId);
+                $data = $this->normalizeHomeHeaderTitleForClient($data);
             } catch (\Throwable $enrichErr) {
                 log_message('error', 'App home photo/rating/applications fallback enrich failed for user_id=' . $userId . ': ' . $enrichErr->getMessage());
             }

@@ -201,6 +201,7 @@ if ($schemaUpdatedAtEarly !== '') {
         $wantCompact ? 'compact-v1' : 'full',
         $schemaUpdatedAtEarly,
         'frame-index-v2',
+        'legacy-contract-2026-11-27',
         'appearance-' . $schemaAppearanceMode,
     ]);
     // 10 minutes: layout rarely changes; a sync or Studio save bumps updated_at and misses cache.

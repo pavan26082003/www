@@ -2429,7 +2429,8 @@
   }
 
   var HOME_BRAND_TITLE = 'One Intelligent Ecosystem';
-  var HOME_BRAND_TITLE_DISPLAY = 'One\nIntelligent Ecosystem';
+  // Flutter homeHeader renders title.text verbatim — break before Ecosystem.
+  var HOME_BRAND_TITLE_DISPLAY = 'One Intelligent\nEcosystem';
   var HOME_BRAND_TITLE_FONT = 'Plus Jakarta Sans';
   var LEGACY_HOME_BRAND_TITLES = {
     'eFactor · IoE': true,
@@ -2453,12 +2454,17 @@
     'Deliver to your door': true
   };
 
+  function isHomeBrandTitleText(value) {
+    var compact = String(value || '').replace(/\s+/g, '');
+    return compact === 'OneIntelligentEcosystem';
+  }
+
   function resolveHomeHeaderTitle(layout) {
     var header = (layout && layout.header) || {};
     var title = String(header.title || '').trim().replace(/\s*\n\s*/g, ' ');
     // Same fallback for every template/account — never emit empty / kit brand titles.
     if (isUnwantedHomeHeaderText(title)) title = '';
-    if (!title || LEGACY_HOME_BRAND_TITLES[title] || title === HOME_BRAND_TITLE) {
+    if (!title || LEGACY_HOME_BRAND_TITLES[title] || title === HOME_BRAND_TITLE || isHomeBrandTitleText(title)) {
       return HOME_BRAND_TITLE_DISPLAY;
     }
     return title;

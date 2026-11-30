@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Services\DeviceUiDisplaySanitizer;
 use App\Services\DeviceUiSchemaGenerator;
+use App\Services\LegacyAppSchemaContract;
 use App\Services\V2ValueHandlers;
 use CodeIgniter\Model;
 
@@ -1469,13 +1470,35 @@ private function buildDeviceUiApiMetadataFromTree($configId)
             $pseudoRow['error_triggerui'] = $this->normalizeDeviceUiFlagList($frame['trigger_ui'] ?? null, 3);
         }
 
+        $frameWireStarts = [];
+        foreach ($frameFields as $field) {
+            if (!is_array($field)) {
+                continue;
+            }
+            $level = strtolower(trim((string) ($field['field_level'] ?? 'bytewise')));
+            if ($level === 'bitwise') {
+                continue;
+            }
+            $start = (int) ($field['start_byte'] ?? ($field['start_byte_position'] ?? 0));
+            $bytes = (int) ($field['no_of_bytes'] ?? ($field['number_of_bytes'] ?? 1));
+            $desc = strtolower(trim((string) ($field['field_description'] ?? '')));
+            // Position 0 on a zero-width trigger is not a wire byte.
+            if ($start === 0 && ($bytes < 1 || $desc === 'trigger')) {
+                continue;
+            }
+            $frameWireStarts[] = $start;
+        }
+        // Studio byte positions are 1-based. The save path already subtracts 1
+        // before slicing a frameCode; the schema overlay has to do the same.
+        $frameWireOneBased = $frameWireStarts !== [] && min($frameWireStarts) >= 1;
+
         foreach ($frameFields as $field) {
             if (!is_array($field)) {
                 continue;
             }
             if ($frameWireHex !== '') {
                 try {
-                    $field = $this->overlayV2FieldWireHexFromFrameCode($field, $frameWireHex);
+                    $field = $this->overlayV2FieldWireHexFromFrameCode($field, $frameWireHex, $frameWireOneBased);
                 } catch (\Throwable $exception) {
                     // Keep stored field values if overlay fails.
                 }
@@ -1650,6 +1673,16 @@ public function buildV2TestNodesPayload($nodeId = '', $modelNo = '')
             $nodeDetails = $this->sanitizeDeviceUiDisplayNodeDetails($nodeDetails);
         } catch (\Throwable $exception) {
             log_message('error', 'buildV2TestNodesPayload nodeDetails enrich failed: ' . $exception->getMessage());
+        }
+        $contractFile = dirname(__DIR__) . '/services/LegacyAppSchemaContract.php';
+        if (!class_exists(LegacyAppSchemaContract::class, false) && is_file($contractFile)) {
+            require_once $contractFile;
+        }
+        if (class_exists(LegacyAppSchemaContract::class, false)) {
+            $nodeDetails = LegacyAppSchemaContract::alignNodeDetails($nodeDetails, $modelNo);
+            if (isset($nodeDetails[0]['config']) && is_array($nodeDetails[0]['config'])) {
+                $deviceConfig = $nodeDetails[0]['config'];
+            }
         }
         $nodes = $nodeId !== '' ? $nodeId : (string) ($info['nodes'] ?? '');
 
@@ -2042,7 +2075,7 @@ private function extractV2FrameWireHexFromPayloadFrame(array $frame)
 /**
  * Prefer frameCode slice over stored 0x00 placeholders for protocol slots.
  */
-private function overlayV2FieldWireHexFromFrameCode(array $field, $frameWireHex)
+private function overlayV2FieldWireHexFromFrameCode(array $field, $frameWireHex, $oneBased = false)
 {
     $frameWireHex = strtoupper(preg_replace('/[^0-9A-Fa-f]/', '', (string) $frameWireHex));
     if ($frameWireHex === '') {
@@ -2055,6 +2088,9 @@ private function overlayV2FieldWireHexFromFrameCode(array $field, $frameWireHex)
     }
 
     $start = max(0, (int) ($field['start_byte'] ?? ($field['start_byte_position'] ?? ($field['byte_start_position'] ?? 0))));
+    if ($oneBased) {
+        $start = max(0, $start - 1);
+    }
     $numberOfBytes = max(1, (int) ($field['no_of_bytes'] ?? ($field['number_of_bytes'] ?? 1)));
     $slice = substr($frameWireHex, $start * 2, $numberOfBytes * 2);
     if ($slice === '' || (strlen($slice) % 2) !== 0) {
@@ -3158,12 +3194,37 @@ private function buildDeviceUiFrameFieldList(array $row, $prefix)
                 $field['asperui'] = $choiceLabels;
                 $field['asperui_values'] = $choiceValues;
             }
-            // Prefer numeric asperui default for the UI; keep wire hex on value.
-            // Never publish option dumps like [00][01] as the display value.
+            // The stored default (01 / Medium) is the selection. Hex min can be
+            // the start of a range (00), so do not leave the wire on that floor
+            // when the default matches one of the options.
             $publishedValues = is_array($field['asperui_values'] ?? null) ? $field['asperui_values'] : [];
             $publishedLabels = is_array($field['asperui'] ?? null) ? $field['asperui'] : [];
+            $selectedHex = $this->deviceUiNormalizeProtocolHex($rawDefault, $byteCount);
+            $matchedIndex = null;
+            if ($selectedHex !== '' && $publishedValues !== []) {
+                foreach ($publishedValues as $choiceIndex => $choiceValue) {
+                    $choiceHex = $this->deviceUiNormalizeProtocolHex($choiceValue, $byteCount);
+                    if ($choiceHex !== '' && strcasecmp($choiceHex, $selectedHex) === 0) {
+                        $matchedIndex = $choiceIndex;
+                        $field['value'] = $selectedHex;
+                        $wireValue = $selectedHex;
+                        break;
+                    }
+                }
+            }
+            // Prefer the selected option for the UI; keep wire hex on value.
+            // Never publish option dumps like [00][01] as the display value.
             $candidate = null;
-            if (!$this->deviceUiFrameValueIsEmpty($publishedValues[0] ?? null)
+            if ($matchedIndex !== null) {
+                $matchedLabel = $publishedLabels[$matchedIndex] ?? '';
+                if (!$this->deviceUiFrameValueIsEmpty($matchedLabel)
+                    && !$this->deviceUiDisplayLooksLikeBracketList($matchedLabel)
+                ) {
+                    $candidate = $matchedLabel;
+                } else {
+                    $candidate = $publishedValues[$matchedIndex];
+                }
+            } elseif (!$this->deviceUiFrameValueIsEmpty($publishedValues[0] ?? null)
                 && !$this->deviceUiDisplayLooksLikeBracketList($publishedValues[0])
             ) {
                 $candidate = $publishedValues[0];
@@ -11876,13 +11937,28 @@ public function splitLegacyProtocolCommandFields(array $fields)
     $indexOf = $this->deviceUiIndexProtocolSlots($wire);
     if ($indexOf['commandid'] !== null && $indexOf['functioncode'] !== null) {
         $header = $hexOf($wire[$indexOf['commandid']]) . $hexOf($wire[$indexOf['functioncode']]);
+        $commandIdHex = $hexOf($wire[$indexOf['commandid']]);
+        $functionHex = $hexOf($wire[$indexOf['functioncode']]);
+        // Get Status stores a 1-byte Data button whose value is a copy of CommandId
+        // (A1) between Function Code and Terminator, so the wire becomes A1 E7 A1 0A.
+        // Demote only that echo. A 1-byte payload equal to Function Code stays.
+        if (strlen($commandIdHex) === 2 && strcasecmp($commandIdHex, $functionHex) !== 0) {
+            $wire = $this->deviceUiDemoteCommandIdEchoButtons($wire, $commandIdHex);
+        }
         foreach ($wire as $i => $field) {
             if (!$this->deviceUiFieldIsGenericData($field)) {
                 continue;
             }
             $hex = $hexOf($field);
             $bytes = (int) ($field['no_of_bytes'] ?? 0);
-            $duplicate = ($hex !== '' && ($hex === $header || $hex === $hexOf($wire[$indexOf['functioncode']]) || $hex === $hexOf($wire[$indexOf['commandid']])));
+            // A one-byte payload may legally equal Function Code (selected 01
+            // while Function Code is 01). A CommandId-echo button is already
+            // demoted above. Only a field that still holds the whole header
+            // is a duplicate of the protocol wrapper.
+            $duplicate = $hex !== '' && $header !== '' && (
+                strcasecmp($hex, $header) === 0
+                || (strlen($hex) > strlen($header) && stripos($hex, $header) !== false)
+            );
             // A zero-width slot is UI only. A real data byte, even if still blank, stays.
             $empty = ($bytes === 0);
             if (!$duplicate && !$empty) {
@@ -11977,6 +12053,161 @@ private function deviceUiFieldIsGenericData(array $field)
     $desc = strtolower(preg_replace('/[^a-z0-9]+/', '', (string) ($field['Field_description'] ?? ($field['field_description'] ?? ''))));
 
     return $slot === 'data' || in_array($rawName, ['data', ''], true) || in_array($desc, ['data'], true);
+}
+
+/**
+ * A generic Data button whose only byte copies CommandId is the Get Status
+ * send control, not a payload. Turn the first one into a zero-byte Trigger
+ * so the packed command is CommandId + Function Code + Terminator. Drop a
+ * second copy when that Trigger is already in the frame.
+ * Named controls, choice lists, and Function-Code matches are left on the wire.
+ */
+private function deviceUiDemoteCommandIdEchoButtons(array $fields, $commandIdHex)
+{
+    $commandIdHex = strtoupper((string) $commandIdHex);
+    $echoAt = [];
+    $hasSendTrigger = false;
+
+    foreach ($fields as $i => $field) {
+        if (!is_array($field)) {
+            continue;
+        }
+        if ($this->deviceUiFieldIsCommandIdEchoButton($field, $commandIdHex)) {
+            $echoAt[] = $i;
+            continue;
+        }
+        if ($this->deviceUiFieldIsZeroWidthSendControl($field)) {
+            $hasSendTrigger = true;
+        }
+    }
+
+    foreach ($echoAt as $n => $i) {
+        if ($hasSendTrigger || $n > 0) {
+            unset($fields[$i]);
+            continue;
+        }
+        $trigger = $this->deviceUiUiOnlyTriggerFrom($fields[$i]);
+        if ($trigger === null) {
+            unset($fields[$i]);
+            continue;
+        }
+        if (array_key_exists('number_of_bytes', $trigger)) {
+            $trigger['number_of_bytes'] = 0;
+        }
+        $trigger = $this->deviceUiClearCommandIdEchoDisplay($trigger, $commandIdHex);
+        $fields[$i] = $trigger;
+        $hasSendTrigger = true;
+    }
+
+    return array_values($fields);
+}
+
+private function deviceUiFieldIsCommandIdEchoButton(array $field, $commandIdHex)
+{
+    if (!$this->deviceUiFieldIsGenericData($field)) {
+        return false;
+    }
+    // Lowercase first. [^a-z0-9] would strip the leading "D" from "Data".
+    $rawName = preg_replace('/[^a-z0-9]+/', '', strtolower((string) ($field['default_name'] ?? '')));
+    if (!in_array($rawName, ['data', 'trigger', ''], true)) {
+        return false;
+    }
+    $ui = strtolower(trim((string) ($field['ui_type'] ?? ($field['uiType'] ?? ''))));
+    if (!in_array($ui, ['button', 'trigger'], true)) {
+        return false;
+    }
+    if ($this->deviceUiFieldHasChoiceList($field)) {
+        return false;
+    }
+    $bytes = (int) ($field['no_of_bytes'] ?? ($field['number_of_bytes'] ?? 0));
+    $hex = strtoupper(preg_replace('/[^0-9A-F]/', '', (string) ($field['value'] ?? '')));
+
+    return $bytes === 1 && strlen($hex) === 2 && strcasecmp($hex, (string) $commandIdHex) === 0;
+}
+
+private function deviceUiFieldIsZeroWidthSendControl(array $field)
+{
+    $bytes = (int) ($field['no_of_bytes'] ?? ($field['number_of_bytes'] ?? 0));
+    if ($bytes !== 0) {
+        return false;
+    }
+    $ui = strtolower(trim((string) ($field['ui_type'] ?? ($field['uiType'] ?? ''))));
+    if (!in_array($ui, ['button', 'trigger'], true)) {
+        return false;
+    }
+    $slot = $this->deviceUiFrameFieldName($field);
+
+    return $slot === 'trigger';
+}
+
+private function deviceUiFieldHasChoiceList(array $field)
+{
+    foreach (['asperui', 'asperui_values', 'sno_asperui', 'ui_values'] as $key) {
+        if (!array_key_exists($key, $field) || $field[$key] === null || $field[$key] === '') {
+            continue;
+        }
+        if ($this->deviceUiChoiceItemsPresent($field[$key])) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+private function deviceUiChoiceItemsPresent($list)
+{
+    if (is_string($list)) {
+        $trimmed = trim($list);
+        if ($trimmed === '' || $trimmed === '[]' || strcasecmp($trimmed, 'null') === 0) {
+            return false;
+        }
+        if (isset($trimmed[0]) && $trimmed[0] === '[') {
+            $decoded = json_decode($trimmed, true);
+
+            return is_array($decoded) && $this->deviceUiChoiceItemsPresent($decoded);
+        }
+
+        return strpos($trimmed, ',') !== false;
+    }
+    if (!is_array($list)) {
+        return false;
+    }
+    foreach ($list as $item) {
+        if (is_array($item)) {
+            if ($item !== []) {
+                return true;
+            }
+            continue;
+        }
+        if (trim((string) $item) !== '') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+private function deviceUiClearCommandIdEchoDisplay(array $field, $commandIdHex)
+{
+    if (!array_key_exists('asperui_value', $field)) {
+        return $field;
+    }
+    $display = $field['asperui_value'];
+    if ($display === null || $display === '' || $display === []) {
+        $field['asperui_value'] = '';
+
+        return $field;
+    }
+    if (is_array($display)) {
+        return $field;
+    }
+    $text = strtoupper(preg_replace('/[^0-9A-F]/', '', (string) $display));
+    $decoded = hexdec((string) $commandIdHex);
+    if ($text === strtoupper((string) $commandIdHex) || (is_numeric($display) && (int) $display === $decoded)) {
+        $field['asperui_value'] = '';
+    }
+
+    return $field;
 }
 
 private function deviceUiProtocolSlotField($label, $value)
@@ -15556,7 +15787,10 @@ public function savePageParameterJsonMapping($modelno, $pageNameMap, $linkingDat
 
         unset($existingLinking['__ui_rows__']);
 
-        $pageNameMap = array_merge($existingPageNames, $pageNameMap);
+        foreach ($pageNameMap as $pageKey => $pageName) {
+            $existingPageNames[$pageKey] = $pageName;
+        }
+        $pageNameMap = $existingPageNames;
         $linkingData = $this->mergePageLinkingData($existingLinking, $linkingData);
     }
 

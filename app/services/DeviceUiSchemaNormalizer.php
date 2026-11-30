@@ -192,8 +192,8 @@ class DeviceUiSchemaNormalizer
             $schema['meta'] = [];
         }
         // Authoritative build stamp for app gating. schemaBuildVersion mirrors it.
-        $schema['meta']['normalizerBuild'] = '2026-11-25.2';
-        $schema['meta']['schemaBuildVersion'] = '2026-11-25.2';
+        $schema['meta']['normalizerBuild'] = '2026-11-27.1';
+        $schema['meta']['schemaBuildVersion'] = '2026-11-27.1';
         $schema['meta']['writeContract'] = self::writeTransportContractDoc();
         // Linked Studio pages are the only screens. Drop device-only pages and
         // a second copy of the same page title before the app reads the schema.
@@ -207,6 +207,9 @@ class DeviceUiSchemaNormalizer
         if (self::loadDisplaySanitizer()) {
             $schema = DeviceUiDisplaySanitizer::stripLeakedProtocolBracketText($schema);
         }
+        // After every frame rebuild: page keys, Data/Toggle Switch strings,
+        // Get Status trigger, and Device Communication match legacy test_nodes.
+        $schema = self::alignLegacyAppSchemaContract($schema, $modelNo);
 
         return $schema;
     }
@@ -3845,8 +3848,22 @@ class DeviceUiSchemaNormalizer
      * A parameter kept on an earlier page is not repeated on a later page.
      * Device pages that were never linked are removed from the node the app reads.
      */
+    private static function alignLegacyAppSchemaContract(array $schema, $modelNo = '')
+    {
+        $file = __DIR__ . '/LegacyAppSchemaContract.php';
+        if (!class_exists(LegacyAppSchemaContract::class, false) && is_file($file)) {
+            require_once $file;
+        }
+        if (!class_exists(LegacyAppSchemaContract::class, false)) {
+            return $schema;
+        }
+
+        return LegacyAppSchemaContract::alignSchema($schema, $modelNo);
+    }
+
     public static function alignPublishedUiPages(array $schema)
     {
+        $schema = self::alignLegacyAppSchemaContract($schema, '');
         $controls = isset($schema['controls']) && is_array($schema['controls']) ? $schema['controls'] : [];
         if ($controls === []) {
             return $schema;
@@ -4316,10 +4333,25 @@ class DeviceUiSchemaNormalizer
             $kept = [];
             foreach ($pages as $pageName => $frames) {
                 $key = strtolower(trim((string) $pageName));
-                if (!isset($allowedTitles[$key]) || !is_array($frames)) {
+                $compact = preg_replace('/\s+/', '', $key);
+                $platform = null;
+                if ($compact === 'devicecommunication') {
+                    $platform = 'Device Communication';
+                } elseif ($compact === 'configure.config') {
+                    $platform = 'Configure.Config';
+                } elseif ($compact === 'status' || $compact === 'status.operation') {
+                    $platform = 'Status';
+                } elseif (preg_match('/^page\d+\.operation$/', $compact)) {
+                    $platform = $pageName;
+                }
+                if (!is_array($frames)) {
                     continue;
                 }
-                $kept[$allowedTitles[$key]] = $frames;
+                if (isset($allowedTitles[$key])) {
+                    $kept[$allowedTitles[$key]] = $frames;
+                } elseif ($platform !== null) {
+                    $kept[$platform] = $frames;
+                }
             }
             foreach ($allowedTitles as $title) {
                 if (isset($kept[$title])) {
@@ -7628,9 +7660,10 @@ class DeviceUiSchemaNormalizer
 
     /**
      * Publish strict transport flags + cloud/device write hints on one control.
-     * When device write is unsupported, remove every action.type=send (top-level
-     * events, nested widgetTree/props, sendButton.action) so the app cannot
-     * attempt frame packing. Keep action.type=update and all bindings/keys.
+     * When device write is unsupported, rewrite event/bare action.type=send → update
+     * so the app cannot attempt frame packing. sendButton.action.type stays "send"
+     * (Flutter textField contract); transport is gated by writeReady flags.
+     * Bindings, keys, and parameter structure are unchanged.
      *
      * @param string[] $missing
      */
@@ -7663,8 +7696,8 @@ class DeviceUiSchemaNormalizer
         ];
 
         if (!$deviceReady) {
-            // Invariant: never publish send while the frame is incomplete.
-            // Walk the whole control tree (events / component / props / sendButton).
+            // Neutralize event/bare send triggers when the frame is incomplete.
+            // sendButton.action.type remains "send" (see preserveSendButtonContract).
             $control = self::stripDeviceSendTriggers($control, $binding);
         }
 
@@ -7675,7 +7708,7 @@ class DeviceUiSchemaNormalizer
      * Recursively neutralize device-frame send triggers on a cloud/incomplete
      * control. Does not rename keys, remove parameters, or invent protocol bytes.
      * - events with action.type=send → action.type=update (same binding)
-     * - sendButton.action.type=send → update
+     * - sendButton.action.type stays "send" (Flutter schema requires it)
      * - bare action.type=send nodes → update
      */
     private static function stripDeviceSendTriggers(array $node, $fallbackBinding = '')
@@ -7687,7 +7720,8 @@ class DeviceUiSchemaNormalizer
         }
 
         if (isset($node['sendButton']) && is_array($node['sendButton'])) {
-            $node['sendButton'] = self::downgradeSendActionNode($node['sendButton'], $fallbackBinding);
+            // Do not downgrade sendButton.action — apps reject type "update" here.
+            $node['sendButton'] = self::preserveSendButtonContract($node['sendButton'], $fallbackBinding);
         }
 
         if (isset($node['action']) && is_array($node['action'])) {
@@ -7719,6 +7753,31 @@ class DeviceUiSchemaNormalizer
         }
 
         return $node;
+    }
+
+    /**
+     * Keep textField sendButton.action.type === "send" with its existing binding.
+     * Does not add/remove keys or change parameter structure.
+     */
+    private static function preserveSendButtonContract(array $sendButton, $fallbackBinding = '')
+    {
+        $fallbackBinding = trim((string) $fallbackBinding);
+        if (!isset($sendButton['action']) || !is_array($sendButton['action'])) {
+            $sendButton['action'] = [
+                'type' => 'send',
+                'binding' => $fallbackBinding,
+            ];
+
+            return $sendButton;
+        }
+
+        $sendButton['action']['type'] = 'send';
+        $binding = trim((string) (isset($sendButton['action']['binding']) ? $sendButton['action']['binding'] : ''));
+        if ($binding === '' && $fallbackBinding !== '') {
+            $sendButton['action']['binding'] = $fallbackBinding;
+        }
+
+        return $sendButton;
     }
 
     /**
@@ -7778,9 +7837,9 @@ class DeviceUiSchemaNormalizer
         if (isset($action['action']) && is_array($action['action'])) {
             $action['action'] = self::downgradeSendActionNode($action['action'], $fallbackBinding);
         }
-        // Nested sendButton inside props blobs.
+        // Nested sendButton: keep action.type "send" (do not downgrade).
         if (isset($action['sendButton']) && is_array($action['sendButton'])) {
-            $action['sendButton'] = self::downgradeSendActionNode($action['sendButton'], $fallbackBinding);
+            $action['sendButton'] = self::preserveSendButtonContract($action['sendButton'], $fallbackBinding);
         }
 
         return $action;

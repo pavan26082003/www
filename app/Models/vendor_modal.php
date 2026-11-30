@@ -34,6 +34,23 @@ function get_brands($user_id) {
 
 
 
+/** Existing normal models owned by the current user, for the dual modal picker. */
+public function getNormalVendorModels($userId)
+{
+    $userId = (int) $userId;
+    if ($userId <= 0) {
+        return array();
+    }
+    $builder = $this->db->table('vendorproducts')
+        ->select('id, modelname, modelno')
+        ->where('user_id', $userId);
+    // Older installations can continue to create normal models until migration.
+    if ($this->db->fieldExists('model_type', 'vendorproducts')) {
+        $builder->where('model_type', 'normal');
+    }
+    return $builder->orderBy('modelname', 'ASC')->get()->getResult();
+}
+
 function get_vendorproducts($user_id)
 {
     $table = $this->db->prefixTable('vendorproducts');
@@ -199,6 +216,8 @@ function get_vendorproducts($user_id)
             'batch',
             'N/A'
         ),
+
+        $selectField(array('model_type'), 'model_type', 'normal'),
 
         // Dedicated model logo, independent from Brand and Product images.
         $selectField(array('model_logo'), 'model_logo')
@@ -504,6 +523,70 @@ function get_vendorproducts($user_id)
     }
 
 
+/**
+ * Validate a dual model is made from EXACTLY two distinct user-owned normal models.
+ * Database checks are authoritative; form options are never trusted.
+ */
+private function validateDualVendorComponents($userId, $dualId, array $selected)
+{
+    if (!$this->db->fieldExists('model_type', 'vendorproducts') ||
+        !$this->db->tableExists('vendorproduct_components')) {
+        throw new \RuntimeException('Dual modal database migration is missing. Run database/dual_modal.sql before saving.');
+    }
+    $ids = array();
+    foreach ($selected as $value) {
+        $value = is_scalar($value) ? trim((string) $value) : '';
+        if (!preg_match('/^[1-9][0-9]*$/', $value)) {
+            throw new \RuntimeException('Select two existing normal models for the Dual Modal.');
+        }
+        $ids[] = (int) $value;
+    }
+    if (count($ids) !== 2 || $ids[0] === $ids[1] || in_array((int) $dualId, $ids, true)) {
+        throw new \RuntimeException('Dual Modal requires two different existing normal models.');
+    }
+    $rows = $this->db->table('vendorproducts')
+        ->select('id')
+        ->where('user_id', (int) $userId)
+        ->where('model_type', 'normal')
+        ->whereIn('id', $ids)
+        ->get()->getResultArray();
+    if (count($rows) !== 2) {
+        throw new \RuntimeException('One or both selected normal models no longer exist or do not belong to your account.');
+    }
+    return $ids;
+}
+
+/** Save child references only; do not copy/modify the children or their API frames. */
+private function syncDualVendorComponents($dualId, $modelType, array $componentIds)
+{
+    $tableName = 'vendorproduct_components';
+    if (!$this->db->tableExists($tableName)) {
+        if ($modelType === 'normal') {
+            return; // Backward-compatible normal edits before migration.
+        }
+        throw new \RuntimeException('Missing vendorproduct_components table. Run database/dual_modal.sql.');
+    }
+    $table = $this->db->table($tableName);
+    if (!$table->where('dual_vendorproduct_id', (int) $dualId)->delete()) {
+        throw new \RuntimeException('Failed to replace existing dual model links.');
+    }
+    if ($modelType !== 'dual') {
+        return;
+    }
+    if (count($componentIds) !== 2) {
+        throw new \RuntimeException('Select two normal models before saving a dual modal.');
+    }
+    foreach ($componentIds as $index => $componentId) {
+        if (!$this->db->table($tableName)->insert(array(
+            'dual_vendorproduct_id' => (int) $dualId,
+            'component_vendorproduct_id' => (int) $componentId,
+            'slot_no' => $index + 1,
+        ))) {
+            throw new \RuntimeException('Unable to save dual model component ' . ($index + 1) . '.');
+        }
+    }
+}
+
 function savevendorproduct($data, $user_id, $id = 0)
 {
     $id = (int) $id;
@@ -514,6 +597,35 @@ function savevendorproduct($data, $user_id, $id = 0)
 
     if ($modelName === '' || $modelNo === '') {
         return 'Error: Model name and model number are required.';
+    }
+
+    // Missing field from an older edit screen must not accidentally downgrade a dual model.
+    $hasTypeField = array_key_exists('model_type', $data) && $data['model_type'] !== null;
+    $modelType = $hasTypeField ? strtolower(trim((string) $data['model_type'])) : 'normal';
+    if ($hasTypeField && !in_array($modelType, array('normal', 'dual'), true)) {
+        return 'Error: Invalid modal type. Choose Normal Modal or Dual Modal.';
+    }
+    if ($id > 0) {
+        $existingOwned = $this->db->table('vendorproducts')
+            ->where('id', $id)->where('user_id', $user_id)->get()->getRowArray();
+        if (!$existingOwned) {
+            return 'Error: Model not found or access denied.';
+        }
+        if (!$hasTypeField) {
+            $modelType = (string) ($existingOwned['model_type'] ?? 'normal');
+        }
+    }
+    $componentIds = array();
+    if ($modelType === 'dual' && $hasTypeField) {
+        try {
+            $componentIds = $this->validateDualVendorComponents(
+                $user_id,
+                $id,
+                array($data['component_model_1'] ?? null, $data['component_model_2'] ?? null)
+            );
+        } catch (\Throwable $e) {
+            return $e->getMessage();
+        }
     }
 
     /*
@@ -559,6 +671,11 @@ function savevendorproduct($data, $user_id, $id = 0)
         'description'   => (string) ($data['description'] ?? ''),
         'user_id'       => $user_id
     );
+    // Persist the type only when explicitly provided; normal is the DB default
+    // for callers still using the old save API.
+    if ($hasTypeField || $id === 0) {
+        $vendorData['model_type'] = $modelType;
+    }
 
     // Do not erase the existing logo when another screen updates model fields.
     // Only write it when the controller explicitly supplied a new file name.
@@ -576,32 +693,34 @@ function savevendorproduct($data, $user_id, $id = 0)
 
     /*
      * EDIT EXISTING PRODUCT
+     * If the type was submitted, update model + dual links atomically.
+     * Legacy edit endpoints that do not send a type retain their old behavior.
      */
     if ($id > 0) {
-
-        $update = $this->db
-            ->table('vendorproducts')
-            ->where('id', $id);
-
-        $vendorFields = $this->db->getFieldNames('vendorproducts');
-
-        if (in_array('user_id', $vendorFields, true)) {
-            $update->where('user_id', $user_id);
+        if ($hasTypeField) {
+            $this->db->transBegin();
         }
-
-        if (!$update->update($vendorData)) {
-
-            $dbError = $this->db->error();
-
-            log_message(
-                'error',
-                'Vendor product update failed: ' .
-                ($dbError['message'] ?? 'Unknown database error')
-            );
-
-            return false;
+        try {
+            $update = $this->db->table('vendorproducts')
+                ->where('id', $id)->where('user_id', $user_id);
+            if (!$update->update($vendorData)) {
+                $dbError = $this->db->error();
+                throw new \RuntimeException('Vendor product update failed: ' . ($dbError['message'] ?? 'Unknown database error'));
+            }
+            if ($hasTypeField) {
+                $this->syncDualVendorComponents($id, $modelType, $componentIds);
+                if ($this->db->transStatus() === false) {
+                    throw new \RuntimeException('Unable to save dual modal associations.');
+                }
+                $this->db->transCommit();
+            }
+        } catch (\Throwable $e) {
+            if ($hasTypeField) {
+                $this->db->transRollback();
+            }
+            log_message('error', 'Vendor product update failed: ' . $e->getMessage());
+            return $e->getMessage();
         }
-
         return $id;
     }
 
@@ -641,6 +760,11 @@ function savevendorproduct($data, $user_id, $id = 0)
             throw new \RuntimeException(
                 'Unable to resolve the newly created model ID.'
             );
+        }
+
+        // Store the two selected existing models in this same transaction.
+        if ($modelType === 'dual') {
+            $this->syncDualVendorComponents($newItemId, $modelType, $componentIds);
         }
 
         /*
@@ -683,6 +807,11 @@ function savevendorproduct($data, $user_id, $id = 0)
         $this->db->transRollback();
 
         if ($newItemId > 0 && $this->vendorProductRowExists($newItemId)) {
+            // Do not advertise a valid dual model if the association could not be committed.
+            if ($modelType === 'dual') {
+                log_message('error', 'Dual modal creation failed; row might require reconciliation: ' . $e->getMessage());
+                return 'Dual model save failed; please check the saved models before retrying: ' . $e->getMessage();
+            }
             log_message(
                 'error',
                 'savevendorproduct model row remained after rollback: ' .
@@ -817,16 +946,16 @@ function savevendorproduct($data, $user_id, $id = 0)
  * Create the four V2 APIs that every newly-created model must start with.
  *
  * Defaults requested by the UI workflow:
- *   1. Send Data          -> Command A2EA0A, Data/Text
- *   2. Display Log        -> Command A3EA0A, Data/Button
+ *   1. Send Data          -> Command 0000, Data/Text
+ *   2. Display Log        -> Command 00, Data/Button
  *   3. Command Get status -> fixed Command A1E70A + editable Response DEE70A
- *   4. Display            -> Command A4EA0A, Command ID/Console
+ *   4. Display            -> Command 0000, Data/Console
  *
  * Editing policy is enforced in Items::_make_api_tree_row():
  * Command Get status is editable; Send Data, Display Log and Display
  * are shown as read-only defaults.
  */
-public function createDefaultApisForModel($itemId, $modelData, $userId) {
+public function createDefaultApisForModel($itemId, $modelData, $userId, $refreshExistingDefaults = false) {
     $itemId = (int) $itemId;
     $userId = (int) $userId;
 
@@ -866,7 +995,7 @@ public function createDefaultApisForModel($itemId, $modelData, $userId) {
         array(
             'name' => 'Send Data',
             'command' => array(
-                'frame_code'      => 'A2EA0A',
+                'frame_code'      => '0000',
                 'direction_label' => 'App/Server to Device',
                 'direction_value' => 'server_to_device',
                 'multiple_ui'     => 'false',
@@ -875,7 +1004,7 @@ public function createDefaultApisForModel($itemId, $modelData, $userId) {
                 'partitions'      => array(
                     array(
                         'start'                => 0,
-                        'end'                  => 3,
+                        'end'                  => 2,
                         'partition_name'       => 'data',
                         'field_name'           => 'Data',
                         'data_type'            => 'string',
@@ -884,8 +1013,9 @@ public function createDefaultApisForModel($itemId, $modelData, $userId) {
                         'notification_enable'  => 'Yes',
                         'notification_message' => '',
                         'ui_in_out'            => 'read/write',
-                        'message_count'        => '1',
-                        'ui_values'            => ''
+                        'message_count'        => null,
+                        'serial_no'            => null,
+                        'ui_values'            => null
                     )
                 )
             )
@@ -893,7 +1023,7 @@ public function createDefaultApisForModel($itemId, $modelData, $userId) {
         array(
             'name' => 'Display Log',
             'command' => array(
-                'frame_code'      => 'A3EA0A',
+                'frame_code'      => '00',
                 'direction_label' => 'App/Server to Device',
                 'direction_value' => 'server_to_device',
                 'multiple_ui'     => 'false',
@@ -902,7 +1032,7 @@ public function createDefaultApisForModel($itemId, $modelData, $userId) {
                 'partitions'      => array(
                     array(
                         'start'                => 0,
-                        'end'                  => 3,
+                        'end'                  => 1,
                         'partition_name'       => 'data',
                         'field_name'           => 'Data',
                         'data_type'            => 'unsigned integer',
@@ -911,8 +1041,9 @@ public function createDefaultApisForModel($itemId, $modelData, $userId) {
                         'notification_enable'  => 'Yes',
                         'notification_message' => '',
                         'ui_in_out'            => 'read/write',
-                        'message_count'        => '',
-                        'ui_values'            => ''
+                        'message_count'        => 'true,false',
+                        'serial_no'            => null,
+                        'ui_values'            => '00,01'
                     )
                 )
             )
@@ -971,7 +1102,7 @@ public function createDefaultApisForModel($itemId, $modelData, $userId) {
                     array(
                         'start'                => 2,
                         'end'                  => 3,
-                        'partition_name'       => 'terminator',
+                        'partition_name'       => 'Terminator',
                         'field_name'           => 'Terminator',
                         'data_type'            => 'unsigned integer',
                         'value_definition'     => 'fixed value',
@@ -988,7 +1119,7 @@ public function createDefaultApisForModel($itemId, $modelData, $userId) {
         array(
             'name' => 'Display',
             'command' => array(
-                'frame_code'      => 'A4EA0A',
+                'frame_code'      => '0000',
                 'direction_label' => 'App/Server to Device',
                 'direction_value' => 'server_to_device',
                 'multiple_ui'     => 'false',
@@ -997,8 +1128,8 @@ public function createDefaultApisForModel($itemId, $modelData, $userId) {
                 'partitions'      => array(
                     array(
                         'start'                => 0,
-                        'end'                  => 3,
-                        'partition_name'       => 'commandId',
+                        'end'                  => 2,
+                        'partition_name'       => 'data',
                         'field_name'           => 'Command ID',
                         'data_type'            => 'string',
                         'value_definition'     => 'range value',
@@ -1017,13 +1148,63 @@ public function createDefaultApisForModel($itemId, $modelData, $userId) {
     foreach ($apiDefinitions as $sequence => $definition) {
         $apiName = $definition['name'];
 
-        $alreadyExists = $this->db->table('api_product_configs')
+        $existingConfigs = $this->db->table('api_product_configs')
+            ->select('id')
             ->where('user_id', $userId)
             ->where('item_id', $itemId)
             ->where('parameter_name', $apiName)
-            ->countAllResults() > 0;
+            ->get()
+            ->getResultArray();
 
-        if ($alreadyExists) {
+        if ($existingConfigs) {
+            if (
+                $refreshExistingDefaults &&
+                $apiName !== 'Command Get status'
+            ) {
+                $payload = $this->buildDefaultApiPayload(
+                    $itemId,
+                    $brand,
+                    $product,
+                    $modelNo,
+                    $definition,
+                    $sequence + 1
+                );
+                $responseCount = !empty($definition['response']) ? '1' : '0';
+                $configData = array(
+                    'user_id'              => $userId,
+                    'item_id'              => $itemId,
+                    'brand_name'           => $brand,
+                    'product_name'         => $product,
+                    'model_name'           => $modelNo,
+                    'config_date'          => date('Y-m-d'),
+                    'parameter_name'       => $apiName,
+                    'page_number'          => '1',
+                    'sequence_no'           => (string) ($sequence + 1),
+                    'command_frame_count'  => '1',
+                    'response_frame_count' => $responseCount,
+                    'error_frame_count'    => '0',
+                    'description'          => '',
+                    'raw_payload_json'     => json_encode(
+                        $payload,
+                        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+                    )
+                );
+
+                foreach ($existingConfigs as $existingConfig) {
+                    if (!$this->replaceDefaultApiConfig(
+                        (int) $existingConfig['id'],
+                        $configData,
+                        $apiName,
+                        $definition['command']
+                    )) {
+                        return false;
+                    }
+                }
+            }
+            continue;
+        }
+
+        if ($refreshExistingDefaults) {
             continue;
         }
 
@@ -1432,8 +1613,15 @@ private function buildDefaultApiFramePayload($frameGroup, $apiName, array $frame
 
 private function buildDefaultFieldConfiguration(array $definition, $byteIndex) {
     $fieldName = (string) ($definition['field_name'] ?? '');
-    $messageCount = (string) ($definition['message_count'] ?? '');
-    $uiValues = (string) ($definition['ui_values'] ?? '');
+    $messageCount = array_key_exists('message_count', $definition)
+        ? $definition['message_count']
+        : '';
+    $serialNo = array_key_exists('serial_no', $definition)
+        ? $definition['serial_no']
+        : ($messageCount !== '' && $messageCount !== null ? '1' : '');
+    $uiValues = array_key_exists('ui_values', $definition)
+        ? $definition['ui_values']
+        : '';
 
     return array(
         'name'                => $fieldName,
@@ -1446,10 +1634,10 @@ private function buildDefaultFieldConfiguration(array $definition, $byteIndex) {
         'default_value'       => $fieldName,
         'uiType'              => (string) ($definition['ui_type'] ?? 'none'),
         'asperui'             => $messageCount,
-        'sno_asperui'         => $messageCount !== '' ? '1' : '',
+        'sno_asperui'         => $serialNo,
         'asperuivalue'        => $uiValues,
         'asperUi'             => $messageCount,
-        'uiSerialNo'          => $messageCount !== '' ? '1' : '',
+        'uiSerialNo'          => $serialNo,
         'uiValues'            => $uiValues,
         'message'             => '',
         'notificationMessage' => (string) ($definition['notification_message'] ?? ''),
@@ -1470,8 +1658,15 @@ private function buildDefaultFieldConfiguration(array $definition, $byteIndex) {
 private function buildDefaultApiRow(array $definition, $start, $end) {
     $numberOfBytes = max(1, ((int) $end - (int) $start));
     $fieldName = (string) ($definition['field_name'] ?? '');
-    $messageCount = (string) ($definition['message_count'] ?? '');
-    $uiValues = (string) ($definition['ui_values'] ?? '');
+    $messageCount = array_key_exists('message_count', $definition)
+        ? $definition['message_count']
+        : '';
+    $serialNo = array_key_exists('serial_no', $definition)
+        ? $definition['serial_no']
+        : ($messageCount !== '' && $messageCount !== null ? '1' : '');
+    $uiValues = array_key_exists('ui_values', $definition)
+        ? $definition['ui_values']
+        : '';
 
     return array(
         'bitwise'             => null,
@@ -1491,7 +1686,7 @@ private function buildDefaultApiRow(array $definition, $start, $end) {
         'uiType'              => (string) ($definition['ui_type'] ?? 'none'),
         'uiId'                => '1',
         'asperui'             => $messageCount,
-        'sno_asperui'         => $messageCount !== '' ? '1' : '',
+        'sno_asperui'         => $serialNo,
         'asperuivalue'        => $uiValues,
         'uiPageNo'            => '',
         'uiDescriptionInOut'  => (string) ($definition['ui_in_out'] ?? 'read'),
@@ -1502,6 +1697,71 @@ private function buildDefaultApiRow(array $definition, $start, $end) {
         'notificationMessage' => (string) ($definition['notification_message'] ?? ''),
         'scaling'             => '',
         'bitwiseMode'         => 'Bytewise'
+    );
+}
+
+private function replaceDefaultApiConfig($configId, array $configData, $apiName, array $commandDefinition) {
+    $configId = (int) $configId;
+    if ($configId <= 0) {
+        return false;
+    }
+
+    $frames = $this->db->table('api_frames')
+        ->select('id')
+        ->where('config_id', $configId)
+        ->get()
+        ->getResultArray();
+    $frameIds = array_map('intval', array_column($frames, 'id'));
+
+    if ($frameIds) {
+        $fieldsDeleted = $this->db->table('api_frame_fields')
+            ->whereIn('frame_id', $frameIds)
+            ->delete();
+        if (!$fieldsDeleted) {
+            $dbError = $this->db->error();
+            log_message(
+                'error',
+                'Unable to remove old fields for default API ' . $apiName . ': ' .
+                ($dbError['message'] ?? 'Unknown database error')
+            );
+            return false;
+        }
+    }
+
+    $framesDeleted = $this->db->table('api_frames')
+        ->where('config_id', $configId)
+        ->delete();
+    if (!$framesDeleted) {
+        $dbError = $this->db->error();
+        log_message(
+            'error',
+            'Unable to remove old frames for default API ' . $apiName . ': ' .
+            ($dbError['message'] ?? 'Unknown database error')
+        );
+        return false;
+    }
+
+    $filteredConfigData = $this->defaultApiFilterTableData(
+        'api_product_configs',
+        $configData
+    );
+    if (!$filteredConfigData || !$this->db->table('api_product_configs')
+        ->where('id', $configId)
+        ->update($filteredConfigData)) {
+        $dbError = $this->db->error();
+        log_message(
+            'error',
+            'Default API update failed for ' . $apiName . ': ' .
+            ($dbError['message'] ?? 'Unknown database error')
+        );
+        return false;
+    }
+
+    return $this->insertDefaultApiFrameTree(
+        $configId,
+        'command',
+        $apiName,
+        $commandDefinition
     );
 }
 
@@ -1567,8 +1827,15 @@ private function insertDefaultApiFrameTree($configId, $frameGroup, $apiName, arr
         $numberOfBytes = max(1, $end - $start);
         $fieldName = (string) ($definition['field_name'] ?? '');
         $partitionName = (string) ($definition['partition_name'] ?? '');
-        $messageCount = (string) ($definition['message_count'] ?? '');
-        $uiValues = (string) ($definition['ui_values'] ?? '');
+        $messageCount = array_key_exists('message_count', $definition)
+            ? $definition['message_count']
+            : '';
+        $serialNo = array_key_exists('serial_no', $definition)
+            ? $definition['serial_no']
+            : ($messageCount !== '' && $messageCount !== null ? '1' : '');
+        $uiValues = array_key_exists('ui_values', $definition)
+            ? $definition['ui_values']
+            : '';
 
         // Canonicalize terminator labels so schema does not emit terminatorCrc + Terminator.
         $partitionKey = preg_replace('/[^a-z0-9]+/', '', strtolower($partitionName . $fieldName));
@@ -1598,9 +1865,10 @@ private function insertDefaultApiFrameTree($configId, $frameGroup, $apiName, arr
             'notificationMessage' => (string) ($definition['notification_message'] ?? ''),
             'uiDescriptionInOut'  => (string) ($definition['ui_in_out'] ?? 'read'),
             'asperui'             => $messageCount,
-            'sno_asperui'         => $messageCount !== '' ? '1' : '',
+            'sno_asperui'         => $serialNo,
             'asperuivalue'        => $uiValues,
-            'valueInHexMin'       => $wireHex,
+            'valueInHexMin'       => '0x' . str_repeat('00', $numberOfBytes),
+            'valueInHexMax'       => '0x' . str_repeat('FF', $numberOfBytes),
             'defaultvalue'        => $wireHex,
             'startBytePosition'   => $start,
             'numberOfBytes'       => $numberOfBytes
@@ -1626,13 +1894,13 @@ private function insertDefaultApiFrameTree($configId, $frameGroup, $apiName, arr
             'default_value'         => $wireHex,
             'display_value_min'     => null,
             'display_value_max'     => null,
-            'value_in_hex_min'      => $wireHex,
-            'value_in_hex_max'      => $wireHex,
+            'value_in_hex_min'      => '0x' . str_repeat('00', $numberOfBytes),
+            'value_in_hex_max'      => '0x' . str_repeat('FF', $numberOfBytes),
             'ui_type'               => (string) ($definition['ui_type'] ?? 'none'),
             'ui_id'                 => '1',
             'ui_description_in_out' => (string) ($definition['ui_in_out'] ?? 'read'),
             'as_per_ui'             => $messageCount,
-            'ui_serial_no'          => $messageCount !== '' ? '1' : '',
+            'ui_serial_no'          => $serialNo,
             'ui_values'             => $uiValues,
             'slider_step_value'     => null,
             'developer_notes'       => '',
@@ -1710,16 +1978,45 @@ private function defaultApiFilterTableData($tableName, array $data) {
             ->countAllResults() > 0;
     }
 
-    function deletevendorproduct($id)
+    /** Do not leave dangling dual links when deleting a model from Vendor. */
+    function deletevendorproduct($id, $userId = null)
+    {
+        $id = (int) $id;
+        if ($id <= 0) return false;
+        $owner = $this->db->table('vendorproducts')->where('id', $id);
+        if ($userId !== null) {
+            $owner->where('user_id', (int) $userId);
+        }
+        if (!$owner->get()->getRowArray()) return false;
 
-     {
-         $table = $this->db->prefixTable('vendorproducts');
+        $hasLinksTable = $this->db->tableExists('vendorproduct_components');
+        if ($hasLinksTable && $this->db->table('vendorproduct_components')
+            ->where('component_vendorproduct_id', $id)->countAllResults() > 0) {
+            // Referenced models must be detached from their duals first.
+            return false;
+        }
 
-        $sql = "delete from $table where id='".$id."'";
-
-         return $this->db->query($sql);
-     }
-
+        $this->db->transBegin();
+        try {
+            if ($hasLinksTable && !$this->db->table('vendorproduct_components')
+                ->where('dual_vendorproduct_id', $id)->delete()) {
+                throw new \RuntimeException('Unable to delete dual model relations.');
+            }
+            $builder = $this->db->table('vendorproducts')->where('id', $id);
+            if ($userId !== null) {
+                $builder->where('user_id', (int) $userId);
+            }
+            if (!$builder->delete() || $this->db->transStatus() === false) {
+                throw new \RuntimeException('Unable to delete model.');
+            }
+            $this->db->transCommit();
+            return true;
+        } catch (\Throwable $e) {
+            $this->db->transRollback();
+            log_message('error', 'Vendor delete failed: ' . $e->getMessage());
+            return false;
+        }
+    }
 
 /**
  * Legacy product_api rows for a modal.
@@ -1892,6 +2189,11 @@ public function copyModal($sourceId, $newName, $userId)
 
     if ($newName === '') {
         return ['success' => false, 'message' => 'Enter a new model name'];
+    }
+
+    // The original copy routine duplicates APIs, not dual membership. Fail closed.
+    if (($source['model_type'] ?? 'normal') === 'dual') {
+        return ['success' => false, 'message' => 'To duplicate a Dual Modal, create a new Dual Modal and select its two existing normal models.'];
     }
 
     if ($this->modalNameExists($newName)) {

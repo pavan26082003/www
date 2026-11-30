@@ -86,109 +86,143 @@ body {
     gap: 10px;
     width: 100%;
 }
-/* PDF Guide only: dark ripple button (keeps other button styles intact). */
-.btn-pdf-guide {
-    outline: 0;
+/* PDF Guide — premium high-visibility BLACK CTA, scoped to Vendor header only. */
+.pdf-guide-btn-wrapper {
+    position: relative;
+    display: inline-flex;
+    flex: 0 0 auto;
+    isolation: isolate;
+    padding: 7px;
+}
+/* Silver-white breathing halo draws attention while the main button stays black. */
+.pdf-guide-btn-wrapper::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 2px;
+    border-radius: 23px;
+    background: linear-gradient(110deg, #727987, #ffffff, #818b9a);
+    filter: blur(12px);
+    opacity: .73;
+    animation: vendorPdfHalo 2.8s ease-in-out infinite;
+    pointer-events: none;
+}
+.page-title .page-title-heading-row .btn-pdf-guide {
+    position: relative;
+    isolation: isolate;
     display: inline-flex;
     align-items: center;
-    justify-content: space-between;
-    flex: 0 0 auto;
-    gap: 14px;
-    background: #404040;
-    min-width: 200px;
-    min-height: 44px;
-    border: 0;
-    border-radius: 22px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, .1);
-    box-sizing: border-box;
-    padding: 16px 20px;
-    color: #fff;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 1.2px;
-    line-height: 1.25;
-    text-transform: uppercase;
-    text-decoration: none;
+    gap: 13px;
+    min-width: 240px;
+    min-height: 68px;
+    padding: 10px 16px 10px 12px;
+    border: 2px solid #bfc5cf;
+    border-radius: 18px;
     overflow: hidden;
+    background: linear-gradient(115deg, #050505 0%, #17191d 48%, #050505 100%);
+    color: #ffffff;
+    font-family: 'Poppins', 'Segoe UI', sans-serif;
+    text-decoration: none;
+    text-transform: none;
+    letter-spacing: normal;
+    box-shadow: 0 0 0 3px rgba(12, 15, 21, .18),
+                0 14px 28px rgba(0, 0, 0, .38),
+                inset 0 2px 0 rgba(255,255,255,.23);
     cursor: pointer;
-    transition: opacity .2s ease;
-    /* Keep the PDF Guide highlighted continuously while the page is open. */
-    transform-origin: center;
-    animation: pdfGuideAutoHighlight 3.4s ease-in-out infinite;
+    transform: translateY(0);
+    transition: transform .2s ease, box-shadow .25s ease, filter .25s ease;
 }
-/* Two highlight pulses repeat continuously without changing other buttons. */
-@keyframes pdfGuideAutoHighlight {
-    0%, 100% {
-        background: #404040;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, .1);
-        transform: scale(1);
-    }
-    18%, 58% {
-        background: #404040;
-        box-shadow: 0 0 0 4px rgba(192, 132, 87, .32),
-                    0 0 0 10px rgba(192, 132, 87, .16),
-                    0 12px 28px rgba(68, 0, 34, .32);
-        transform: scale(1.045);
-    }
-    38%, 78% {
-        background: #404040;
-        box-shadow: 0 0 0 2px rgba(192, 132, 87, .13),
-                    0 5px 14px rgba(0, 0, 0, .12);
-        transform: scale(1);
-    }
+/* Traveling silver shine provides a clear visual highlight without obscuring text. */
+.page-title .page-title-heading-row .btn-pdf-guide::before {
+    content: "";
+    position: absolute;
+    top: -60%;
+    left: -70%;
+    width: 47%;
+    height: 220%;
+    transform: rotate(24deg);
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.50), transparent);
+    animation: vendorPdfShine 3.2s ease-in-out infinite;
+    pointer-events: none;
 }
-.btn-pdf-guide:hover {
-    opacity: .95;
-    color: #fff;
+.page-title .page-title-heading-row .btn-pdf-guide:is(:link, :visited, :hover, :focus, :active) {
+    color: #ffffff;
     text-decoration: none;
 }
-.btn-pdf-guide:focus-visible {
-    outline: 3px solid var(--iot-copper);
-    outline-offset: 3px;
-}
-.btn-pdf-guide .animation {
+.pdf-guide-btn-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 20px;
-    height: 20px;
-    flex: 0 0 20px;
-    border-radius: 100%;
-    animation: pdfGuideRipple 0.6s linear infinite;
+    flex: 0 0 46px;
+    width: 46px;
+    height: 46px;
+    border: 1px solid #6e7785;
+    border-radius: 13px;
+    color: #ffffff;
+    background: linear-gradient(145deg, #343943, #0a0b0d);
+    box-shadow: 0 5px 12px rgba(0, 0, 0, .33), inset 0 1px 0 rgba(255,255,255,.17);
+    font-size: 23px;
 }
-@keyframes pdfGuideRipple {
-    0% {
-        box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.1),
-                    0 0 0 20px rgba(255, 255, 255, 0.1),
-                    0 0 0 40px rgba(255, 255, 255, 0.1),
-                    0 0 0 60px rgba(255, 255, 255, 0.1);
-    }
-    100% {
-        box-shadow: 0 0 0 20px rgba(255, 255, 255, 0.1),
-                    0 0 0 40px rgba(255, 255, 255, 0.1),
-                    0 0 0 60px rgba(255, 255, 255, 0.1),
-                    0 0 0 80px rgba(255, 255, 255, 0);
-    }
+.pdf-guide-btn-copy {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    white-space: nowrap;
+}
+.pdf-guide-btn-kicker {
+    color: #d1d5dc;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1.3;
+    text-transform: uppercase;
+    letter-spacing: 1.1px;
+}
+.pdf-guide-btn-title {
+    color: #ffffff;
+    font-size: 19px;
+    font-weight: 900;
+    line-height: 1.18;
+    text-shadow: 0 1px 8px rgba(255,255,255,.16);
+}
+.pdf-guide-btn-arrow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #e0e4ec;
+    font-size: 15px;
+    transition: transform .2s ease;
+}
+.page-title .page-title-heading-row .btn-pdf-guide:hover {
+    transform: translateY(-3px) scale(1.035);
+    filter: brightness(1.13);
+    border-color: #ffffff;
+    box-shadow: 0 0 0 4px rgba(255, 255, 255, .36),
+                0 18px 36px rgba(0, 0, 0, .48),
+                inset 0 2px 0 rgba(255,255,255,.32);
+}
+.btn-pdf-guide:hover .pdf-guide-btn-arrow { transform: translate(2px, -2px); }
+.page-title .page-title-heading-row .btn-pdf-guide:active { transform: translateY(0) scale(.985); }
+.page-title .page-title-heading-row .btn-pdf-guide:focus-visible {
+    outline: 3px solid #6b7280;
+    outline-offset: 5px;
+}
+@keyframes vendorPdfHalo {
+    0%, 100% { opacity: .48; transform: scale(.98); }
+    50% { opacity: .94; transform: scale(1.05); }
+}
+@keyframes vendorPdfShine {
+    0%, 22% { left: -70%; }
+    52%, 100% { left: 150%; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .btn-pdf-guide,
-    .btn-pdf-guide .animation {
-        animation: none;
+    .pdf-guide-btn-wrapper::before,
+    .page-title .page-title-heading-row .btn-pdf-guide::before {
+        animation: none !important;
     }
-    .btn-pdf-guide {
-        outline: 2px solid var(--iot-copper);
-        outline-offset: 2px;
-    }
-}
-/* Keep the PDF Guide label/icon white in every link state, even if the app theme overrides link colors. */
-.page-title .page-title-heading-row a.btn-pdf-guide,
-.page-title .page-title-heading-row a.btn-pdf-guide:link,
-.page-title .page-title-heading-row a.btn-pdf-guide:visited,
-.page-title .page-title-heading-row a.btn-pdf-guide:hover,
-.page-title .page-title-heading-row a.btn-pdf-guide:focus,
-.page-title .page-title-heading-row a.btn-pdf-guide:active,
-.page-title .page-title-heading-row a.btn-pdf-guide i {
-    color: #FFFFFF !important;
+    .page-title .page-title-heading-row .btn-pdf-guide,
+    .pdf-guide-btn-arrow { transition: none !important; }
 }
 .page-title h2 {
     font-weight: 700;
@@ -906,7 +940,7 @@ body.edit-modal-open {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 10px;
     }
-    .btn-pdf-guide {
+    .pdf-guide-btn-wrapper {
         margin-left: auto;
     }
     .page-title h2 {
@@ -1085,6 +1119,156 @@ body.edit-modal-open {
 .default-api-detail-field b { display: block; font-size: 11px; margin-bottom: 5px; color: var(--iot-muted); }
 .default-api-detail-field pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; font-size: 12px; color: var(--iot-text); }
 @media (max-width: 680px) { .default-api-hero { padding: 20px; } .default-api-hero h2 { font-size: 22px; } .default-api-main { padding: 15px; } }
+/* Informational Vendor setup guide: no inputs or backend requests. */
+.vendor-guide-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1000020;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(27,30,43,.62);
+    backdrop-filter: blur(5px);
+}
+.vendor-guide-overlay.is-visible { display: flex; }
+body.vendor-guide-lock { overflow: hidden !important; }
+.vendor-guide-dialog {
+    width: min(570px, 100%);
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    background: #fffdfb;
+    border: 1px solid var(--iot-border);
+    border-radius: 22px;
+    box-shadow: 0 28px 70px rgba(27,30,43,.32);
+    font-family: 'Poppins', sans-serif;
+}
+.vendor-guide-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 22px 24px 18px;
+    border-bottom: 1px solid var(--iot-border);
+    background: linear-gradient(120deg, #fff8f0, #fffdfb);
+}
+.vendor-guide-eyebrow {
+    display: block;
+    margin-bottom: 6px;
+    color: #846046;
+    font-size: 11px;
+    font-weight: 750;
+    text-transform: uppercase;
+    letter-spacing: .1em;
+}
+.vendor-guide-header h3 { margin: 0; font-size: 22px; font-weight: 750; color: var(--iot-graphite); }
+.vendor-guide-header p { margin: 7px 0 0; font-size: 13px; line-height: 1.6; color: var(--iot-muted); }
+.vendor-guide-close {
+    flex: 0 0 38px;
+    height: 38px;
+    border: 1px solid var(--iot-border);
+    border-radius: 11px;
+    background: #fff;
+    color: var(--iot-graphite);
+    cursor: pointer;
+}
+.vendor-guide-close:hover { border-color: var(--iot-copper); background: #fff5ec; }
+.vendor-guide-body { padding: 20px 24px; }
+.vendor-guide-steps { list-style: none; margin: 0; padding: 0; }
+.vendor-guide-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 13px 0;
+    border-bottom: 1px solid var(--iot-border);
+}
+.vendor-guide-step:first-child { padding-top: 0; }
+.vendor-guide-step:last-child { border-bottom: 0; padding-bottom: 0; }
+.vendor-guide-step-number {
+    flex: 0 0 35px;
+    height: 35px;
+    display: grid;
+    place-items: center;
+    border-radius: 11px;
+    color: #fff;
+    background: var(--iot-graphite);
+    font-weight: 800;
+    font-size: 14px;
+}
+.vendor-guide-step h4 {
+    margin: 1px 0 4px;
+    color: var(--iot-graphite);
+    font-size: 14px;
+    font-weight: 750;
+}
+.vendor-guide-step p {
+    margin: 0;
+    color: var(--iot-muted);
+    font-size: 12px;
+    line-height: 1.7;
+}
+.vendor-guide-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 16px 24px 22px;
+    border-top: 1px solid var(--iot-border);
+}
+.vendor-guide-confirm {
+    min-height: 43px;
+    min-width: 110px;
+    padding: 10px 19px;
+    border: 0;
+    border-radius: 11px;
+    background: var(--iot-graphite);
+    color: #fff;
+    font: 700 13px 'Poppins',sans-serif;
+    cursor: pointer;
+}
+.vendor-guide-confirm:hover { background: var(--iot-graphite-2); }
+.vendor-guide-confirm:focus-visible,.vendor-guide-close:focus-visible { outline: 3px solid var(--iot-copper); outline-offset: 3px; }
+@media (max-width: 560px) {
+    .vendor-guide-header { padding: 17px; }
+    .vendor-guide-body { padding: 16px 17px; }
+    .vendor-guide-footer { padding: 13px 17px 17px; }
+    .vendor-guide-header h3 { font-size: 19px; }
+    .vendor-guide-confirm { width: 100%; }
+}
+/* Model type distinction: compact and independent of model logo. */
+.model-card.type-normal { border-top: 3px solid #8b95a5; }
+.model-card.type-dual { border: 1px solid #a8bca6; border-top: 3px solid #6b8f71; background: linear-gradient(180deg,#f2f7ef 0%,#fff 42%); }
+.model-card.type-unknown { border-top: 3px solid #c08457; }
+.model-type-label { display:inline-flex; align-items:center; gap:6px; padding:5px 9px; border-radius:8px; font-size:11px; font-weight:700; white-space:nowrap; background:#eef0f4; color:#455168; }
+.type-dual .model-type-label { background:#dcebd9; color:#365b3d; }
+.type-unknown .model-type-label { background:#f8eee4; color:#815332; }
+.model-card .card-header-actions { align-items:center; flex-wrap:wrap; justify-content:flex-end; }
+.model-card.type-dual .btn-action { background:linear-gradient(135deg,#52765a,#344c39); }
+
+/* Dual-only linked component panel */
+.model-card.type-dual { background:linear-gradient(150deg,#edf4e9 0%,#fff 48%); border:1px solid #a8bca6; border-top:4px solid #54765a; }
+.model-card.type-dual .card-header { background:transparent; }
+.dual-link-panel { border:1px solid #cbdcc9; border-radius:13px; padding:10px; margin:8px 0 13px; background:#f3f8f1; }
+.dual-link-title { display:flex; align-items:center; justify-content:space-between; gap:6px; color:#365b3d; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.045em; margin-bottom:8px; }
+.dual-link-grid { display:grid; grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr); align-items:center; gap:3px; }
+.dual-link-node { display:flex; flex-direction:column; align-items:center; text-align:center; min-width:0; padding:8px 5px; border:1px solid #d6e4d2; border-radius:9px; background:#fff; }
+.dual-link-node i { color:#54765a; font-size:17px; margin-bottom:4px; }
+.dual-link-node small { color:#647565; font-size:10px; }
+.dual-link-node strong { color:#263e2b; font-size:11px; overflow-wrap:anywhere; width:100%; }
+.dual-link-plus { color:#54765a; text-align:center; font-size:12px; }
+
+.dual-name-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;}
+.dual-name-row .card-title {flex:1 1 75px;min-width:0;overflow-wrap:anywhere;margin:0;}
+.dual-name-row .dual-link-panel {flex:1 1 150px;min-width:0;margin:0;padding:5px;border-radius:9px;}
+.dual-name-row .dual-link-title {font-size:9px;margin-bottom:4px;letter-spacing:0;}
+.dual-name-row .dual-link-node {padding:4px 2px;cursor:pointer;font-family:inherit;line-height:1.2;}
+.dual-name-row .dual-link-node i {font-size:13px;margin-bottom:2px;}
+.dual-name-row .dual-link-node strong {font-size:10px;}
+.dual-component-trigger:hover:not(:disabled),.dual-component-trigger:focus-visible {border-color:#54765a;background:#e0edda;outline:2px solid #54765a;outline-offset:1px;}
+.dual-component-trigger:disabled {opacity:.65;cursor:default;}
+#dual-component-details {width:min(460px,calc(100% - 32px));max-height:85vh;overflow:auto;margin:auto;padding:22px;border:1px solid #a8bca6;border-radius:18px;background:#fff;color:#283028;box-shadow:0 22px 70px #0004;}
+#dual-component-details::backdrop {background:#202b24a0;}
+#dual-component-details .dual-detail-head {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;}
+#dual-component-details h3 {font-size:18px;margin:0;overflow-wrap:anywhere;}
+#dual-component-details .dual-detail-value {text-align:right;overflow-wrap:anywhere;min-width:0;}
 </style>
 
 
@@ -1123,12 +1307,19 @@ $showDefaultApiView = $user_id === 1 && !empty($default_api_overview);
                     <h2><i class="fas fa-cubes"></i> Efactor Model Management</h2>
                     <small class="text-muted">Manage Brands, Products & Models</small>
                 </div>
-                <a href="<?= base_url('assets/images/pdf_guide.pdf') ?>"
-                   class="btn-pdf-guide" target="_blank" rel="noopener noreferrer"
-                   title="Open Efactor Model Management PDF guide">
-                    <span>PDF Guide</span>
-                    <span class="animation" aria-hidden="true"><i class="fas fa-file-pdf"></i></span>
-                </a>
+                <span class="pdf-guide-btn-wrapper">
+                    <a href="<?= base_url('assets/images/pdf_guide.pdf') ?>"
+                       class="btn-pdf-guide" target="_blank" rel="noopener noreferrer"
+                       aria-label="Open Efactor Model Management PDF guide"
+                       title="Open Efactor Model Management PDF guide">
+                        <span class="pdf-guide-btn-icon" aria-hidden="true"><i class="fas fa-file-pdf"></i></span>
+                        <span class="pdf-guide-btn-copy">
+                            <span class="pdf-guide-btn-kicker">Step-by-step help</span>
+                            <span class="pdf-guide-btn-title">PDF Guide</span>
+                        </span>
+                        <span class="pdf-guide-btn-arrow" aria-hidden="true"><i class="fas fa-arrow-up-right-from-square"></i></span>
+                    </a>
+                </span>
             </div>
             <div class="page-title-actions">
                 <a href="<?= site_url('items/brand') ?>" class="btn-gradient">
@@ -1274,6 +1465,12 @@ $showDefaultApiView = $user_id === 1 && !empty($default_api_overview);
                 <button class="column-show-hide-popover" id="print-cards-btn">
                     <i class="fas fa-print"></i> Print
                 </button>
+                <select id="model-type-filter" class="industrial-select" aria-label="Filter by modal type">
+                    <option value="">All Modal Types</option>
+                    <option value="normal">Normal Modal</option>
+                    <option value="dual">Dual Modal</option>
+                    <option value="unknown">Type unavailable</option>
+                </select>
                 <select id="category-filter" class="industrial-select">
                     <option value="">- Category -</option>
                 </select>
@@ -1297,6 +1494,10 @@ $showDefaultApiView = $user_id === 1 && !empty($default_api_overview);
         <?php endif; // admin-only EFDEFLT API view ?>
     </div>
 </div>
+<dialog id="dual-component-details" aria-labelledby="dual-component-title">
+ <div class="dual-detail-head"><h3 id="dual-component-title"></h3><form method="dialog"><button class="btn-edit-card" aria-label="Close details"><i class="fas fa-times"></i></button></form></div>
+ <div id="dual-component-body"></div>
+</dialog>
 <!-- ==================== EDIT MODAL ==================== -->
 <div id="edit-model-modal" class="edit-modal-overlay">
     <div class="edit-modal">
@@ -1366,6 +1567,44 @@ $showDefaultApiView = $user_id === 1 && !empty($default_api_overview);
         </form>
     </div>
 </div>
+<?php if (!$showDefaultApiView): ?>
+<!-- Directions only: first Vendor visit in this browser for the signed-in user. -->
+<div id="vendor-setup-guide" class="vendor-guide-overlay" aria-hidden="true">
+    <div class="vendor-guide-dialog" role="dialog" aria-modal="true" aria-labelledby="vendor-guide-title" aria-describedby="vendor-guide-description">
+        <div class="vendor-guide-header">
+            <div>
+                <span class="vendor-guide-eyebrow">Efactor · Quick setup directions</span>
+                <h3 id="vendor-guide-title"><i class="fas fa-route" aria-hidden="true"></i> How to Add an API Product</h3>
+                <p id="vendor-guide-description">Follow these four steps using the existing Vendor page actions.</p>
+            </div>
+            <button type="button" id="vendor-guide-close" class="vendor-guide-close" aria-label="Close guide"><i class="fas fa-times" aria-hidden="true"></i></button>
+        </div>
+        <div class="vendor-guide-body">
+            <ol class="vendor-guide-steps">
+                <li class="vendor-guide-step">
+                    <span class="vendor-guide-step-number" aria-hidden="true">1</span>
+                    <div><h4><i class="fas fa-building" aria-hidden="true"></i> Add Brand</h4><p>First, click <strong>Add Brand</strong> to create or select the brand for your product.</p></div>
+                </li>
+                <li class="vendor-guide-step">
+                    <span class="vendor-guide-step-number" aria-hidden="true">2</span>
+                    <div><h4><i class="fas fa-box" aria-hidden="true"></i> Add Product</h4><p>Next, click <strong>Add Product</strong> and create a product under that brand.</p></div>
+                </li>
+                <li class="vendor-guide-step">
+                    <span class="vendor-guide-step-number" aria-hidden="true">3</span>
+                    <div><h4><i class="fas fa-microchip" aria-hidden="true"></i> Add Model</h4><p>Then, click <strong>Add Model</strong> and create the model for your product.</p></div>
+                </li>
+                <li class="vendor-guide-step">
+                    <span class="vendor-guide-step-number" aria-hidden="true">4</span>
+                    <div><h4><i class="fas fa-code" aria-hidden="true"></i> Add API Product</h4><p>Finally, find your model's card, open <strong>Actions</strong>, and choose <strong>Add API Product</strong> to configure the API.</p></div>
+                </li>
+            </ol>
+        </div>
+        <div class="vendor-guide-footer">
+            <button type="button" id="vendor-guide-confirm" class="vendor-guide-confirm"><i class="fas fa-check" aria-hidden="true"></i> Got it</button>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
 <!-- ==================== SCRIPTS ==================== -->
 <script>
 $(document).ready(function () {
@@ -1374,6 +1613,7 @@ $(document).ready(function () {
     let activeDropdownId = null;
     let activeSearchQuery = '';
     let activeCategoryValue = '';
+    let activeModelType = '';
     let pageSize = 50;
     let pointerX = 0;
     let pointerY = 0;
@@ -1388,11 +1628,16 @@ $(document).ready(function () {
     const vendorViewStateKey = 'vendor-card-view-state:' + window.location.pathname;
     let savedPageScrollY = 0;
     let shouldRestoreScroll = false;
+    let vendorGuideLastFocus = null;
+    // Remember the first display in this browser for each signed-in user.
+    // Local storage survives reloads, browser restarts and normal navigation.
+    const vendorGuideSeenKey = 'efactor-vendor-guide-seen-v1:user:' + <?= json_encode((string) $user_id) ?>;
     // Save the current toolbar and card-filter state for this browser tab.
     function saveVendorViewState() {
         const state = {
             searchText: $('#search-input').val() || '',
             category: activeCategoryValue,
+            modelType: activeModelType,
             pageSize: pageSize,
             visibleFields: visibleFields,
             scrollY: window.scrollY || window.pageYOffset || 0
@@ -1412,6 +1657,8 @@ $(document).ready(function () {
             const searchText = String(savedState.searchText || '');
             activeSearchQuery = searchText.toLowerCase().trim();
             activeCategoryValue = String(savedState.category || '');
+            activeModelType = ['normal','dual','unknown'].includes(savedState.modelType) ? savedState.modelType : '';
+            $('#model-type-filter').val(activeModelType);
             const restoredPageSize = parseInt(savedState.pageSize, 10);
             if ([10, 25, 50, 100, -1].includes(restoredPageSize)) {
                 pageSize = restoredPageSize;
@@ -1436,6 +1683,66 @@ $(document).ready(function () {
             sessionStorage.removeItem(vendorViewStateKey);
         }
     }
+    // Guide-only popup. No dependency on Vendor AJAX data and no data changes.
+    function openVendorGuide() {
+        const guide = document.getElementById('vendor-setup-guide');
+        if (!guide || guide.classList.contains('is-visible')) return;
+        vendorGuideLastFocus = document.activeElement;
+        guide.classList.add('is-visible');
+        guide.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('vendor-guide-lock');
+        $('#vendor-guide-confirm').trigger('focus');
+    }
+    function showVendorGuideOnFirstVisit() {
+        if (!document.getElementById('vendor-setup-guide')) return;
+        try {
+            if (window.localStorage.getItem(vendorGuideSeenKey) === '1') return;
+        } catch (error) {
+            // Private/locked-down browser settings may prevent persistence.
+            console.warn('Vendor guide preference storage unavailable:', error);
+        }
+        openVendorGuide();
+        // Mark the guide as seen as soon as it is presented. This prevents
+        // another popup on refresh, browser Back, or the next Vendor visit.
+        try {
+            window.localStorage.setItem(vendorGuideSeenKey, '1');
+        } catch (error) {
+            console.warn('Unable to remember Vendor guide preference:', error);
+        }
+    }
+    function closeVendorGuide() {
+        const guide = document.getElementById('vendor-setup-guide');
+        if (!guide || !guide.classList.contains('is-visible')) return;
+        guide.classList.remove('is-visible');
+        guide.setAttribute('aria-hidden', 'true');
+        document.body.classList.remove('vendor-guide-lock');
+        if (vendorGuideLastFocus && document.contains(vendorGuideLastFocus) &&
+            typeof vendorGuideLastFocus.focus === 'function') vendorGuideLastFocus.focus();
+    }
+    $('#vendor-guide-close, #vendor-guide-confirm').on('click', closeVendorGuide);
+    $('#vendor-setup-guide').on('click', function(event) {
+        if (event.target === this) closeVendorGuide();
+    });
+    $(document).on('keydown.vendorGuide', function(event) {
+        const guide = document.getElementById('vendor-setup-guide');
+        if (!guide || !guide.classList.contains('is-visible')) return;
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            closeVendorGuide();
+        } else if (event.key === 'Tab') {
+            // Keep keyboard navigation inside the dialog until it is closed.
+            const first = document.getElementById('vendor-guide-close');
+            const last = document.getElementById('vendor-guide-confirm');
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        }
+    });
     // Load data from backend
     function loadData() {
         showProcessing(true);
@@ -1523,22 +1830,38 @@ $(document).ready(function () {
             const productThumbHtml = productImage
                 ? `<img class="product-card-thumb" src="${escapeAttr(productImage)}" alt="${escapeAttr(item.product_name || 'Product')}" loading="lazy" onerror="this.style.display='none';">`
                 : '';
+            const modelType = String(item.model_type || '').trim().toLowerCase();
+            const typeKey = ['normal', 'dual'].includes(modelType) ? modelType : 'unknown';
+            const typeLabel = typeKey === 'dual' ? 'Dual Modal' : typeKey === 'normal' ? 'Normal Modal' : 'Type unavailable';
+            const typeIcon = typeKey === 'dual' ? 'fa-cubes' : typeKey === 'normal' ? 'fa-cube' : 'fa-question-circle';
+            const components = Array.isArray(item.components) ? item.components : [];
+            const componentNode = slot => {
+                const model = components.find(c => Number(c.slot_no) === slot);
+                const name = model ? (model.modelname || model.modelno || 'Unnamed model') : 'Unavailable';
+                return `<button type="button" class="dual-link-node dual-component-trigger" data-parent-id="${escapeAttr(item.id)}" data-slot="${slot}" ${model ? '' : 'disabled'} title="${escapeAttr(name)}"><i class="fas fa-cube" aria-hidden="true"></i><small>Modal ${slot}</small><strong>${escapeHtml(name)}</strong></button>`;
+            };
+            const componentHtml = typeKey === 'dual' ? `
+                <div class="dual-link-panel">
+                    <div class="dual-link-title"><span><i class="fas fa-link"></i> Linked models</span><span>${[1,2].filter(slot => components.some(c => Number(c.slot_no) === slot)).length}/2 linked</span></div>
+                    <div class="dual-link-grid">${componentNode(1)}<i class="fas fa-plus dual-link-plus" aria-hidden="true"></i>${componentNode(2)}</div>
+                </div>` : '';
             const card = `
-                <div class="model-card" data-id="${escapeHtml(item.id)}" id="card-${item.id}">
+                <div class="model-card type-${typeKey}" data-model-type="${typeKey}" data-id="${escapeHtml(item.id)}" id="card-${item.id}">
                     <div class="card-header">
                         <div class="card-icon ${modelLogo ? 'has-model-logo' : ''}">
                             ${modelTopHtml}
                         </div>
                         <div class="card-header-actions">
+                            <span class="model-type-label"><i class="fas ${typeIcon}" aria-hidden="true"></i>${typeLabel}</span>
                             <button class="btn-edit-card" onclick="openEditModalFromCard(${item.id}, this)" title="Edit Model">
                                 <i class="fas fa-pen"></i>
                             </button>
                         </div>
                     </div>
                     <div class="card-content">
-                        <h3 class="card-title" title="${escapeHtml(item.model_name || 'N/A')}">
+                        <div class="${typeKey === 'dual' ? 'dual-name-row' : ''}"><h3 class="card-title" title="${escapeAttr(item.model_name || 'N/A')}">
                             ${escapeHtml(item.model_name || 'N/A')}
-                        </h3>
+                        </h3>${componentHtml}</div>
                         <div class="card-subtitle vendor-brand-line">
                             <span class="brand-card-logo-wrap">${brandLogoHtml}</span>
                             <span>${escapeHtml(item.brand_name || 'No Brand')}</span>
@@ -1575,6 +1898,25 @@ $(document).ready(function () {
         });
         applyFieldVisibility();
     }
+
+    $(document).on('click', '.dual-component-trigger', function () {
+        const parent = allData.find(item => String(item.id) === String(this.dataset.parentId));
+        const model = parent && Array.isArray(parent.components) && parent.components.find(c => Number(c.slot_no) === Number(this.dataset.slot));
+        if (!model) return;
+        const cached = allData.find(item => String(item.id) === String(model.id)) || {};
+        const dialog = document.getElementById('dual-component-details');
+        document.getElementById('dual-component-title').textContent = model.modelname || cached.model_name || 'Model details';
+        const body = document.getElementById('dual-component-body');
+        body.replaceChildren();
+        const fields = [['Modal Type','Normal Modal'],['Model ID',model.id],['Model Name',model.modelname || cached.model_name],['Model No',model.modelno || cached.model_no],['Brand',model.brand || cached.brand_name],['Product',model.category || cached.product_name],['Version',model.model_version || cached.version],['Batch',model.Batch || cached.batch],['Description',model.description || cached.description]];
+        fields.forEach(([label,value]) => {
+            const row = document.createElement('div'); row.className = 'info-row';
+            const key = document.createElement('span'); key.className = 'info-label'; key.textContent = label;
+            const val = document.createElement('span'); val.className = 'info-value dual-detail-value'; val.textContent = value == null || value === '' ? '—' : String(value);
+            row.append(key,val); body.append(row);
+        });
+        if (!dialog.open) dialog.showModal();
+    });
     // Open edit modal from card button (gets data directly from the card)
     window.openEditModalFromCard = function(id, buttonElement) {
         // First try to get data from allData (most up-to-date)
@@ -1961,7 +2303,9 @@ $(document).ready(function () {
     // Apply filters
     function applyFiltersAndRender() {
         filteredData = allData.filter(item => {
-            return matchesSearch(item) && matchesCategory(item);
+            const rawType = String(item.model_type || '').trim().toLowerCase();
+            const type = ['normal','dual'].includes(rawType) ? rawType : 'unknown';
+            return matchesSearch(item) && matchesCategory(item) && (!activeModelType || type === activeModelType);
         });
         const visibleData = pageSize === -1 ? filteredData : filteredData.slice(0, pageSize);
         renderCards(visibleData);
@@ -1970,7 +2314,8 @@ $(document).ready(function () {
         if (!activeSearchQuery) return true;
         const searchable = [
             item.model_name, item.brand_name, item.product_name,
-            item.model_no, item.version, item.batch
+            item.model_no, item.version, item.batch, item.model_type,
+            item.model_type === "dual" ? "Dual Modal" : item.model_type === "normal" ? "Normal Modal" : ""
         ].join(' ').toLowerCase();
         return searchable.indexOf(activeSearchQuery) !== -1;
     }
@@ -2124,6 +2469,11 @@ $(document).ready(function () {
         applyFiltersAndRender();
         saveVendorViewState();
     });
+    $('#model-type-filter').on('change', function() {
+        activeModelType = $(this).val();
+        applyFiltersAndRender();
+        saveVendorViewState();
+    });
     $('#category-filter').on('change', function() {
         activeCategoryValue = $(this).val();
         applyFiltersAndRender();
@@ -2169,6 +2519,8 @@ $(document).ready(function () {
     // Restore the search/filter controls first, then fetch and render cards.
     if (document.getElementById('cards-container')) {
         restoreVendorViewState();
+        // Show the onboarding instructions only once in this user's browser.
+        showVendorGuideOnFirstVisit();
         loadData();
     }
     // pagehide also covers browser Back/Forward cache and mobile navigation.
@@ -2180,6 +2532,7 @@ $(document).ready(function () {
     window.addEventListener('pageshow', function(event) {
         if (event.persisted && document.getElementById('cards-container')) {
             restoreVendorViewState();
+            showVendorGuideOnFirstVisit();
             loadData();
         }
     });

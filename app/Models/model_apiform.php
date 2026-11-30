@@ -1958,15 +1958,12 @@ class model_apiform extends Model
             }
         }
 
-        // Persist one-based dropdown option keys, accepting old numeric counts.
+        // Dropdown labels stay as typed (Low,Medium,High). Option serials are
+        // stored separately in ui_serial_no, so as_per_ui must not be rewritten
+        // to 1,2,3 or the schema publishes numbers instead of the labels.
         private function apiTreeDropdownAsPerUi($row, $prefixes)
         {
-            $value = $this->apiTreeCleanValue($this->apiTreePrefixedValue($row, $prefixes, 'asperui'));
-            $type = strtolower(trim((string) $this->apiTreePrefixedValue($row, $prefixes, 'uiType')));
-            if ($type !== 'dropdown') return $value;
-            $serials = $this->apiTreeGenerateUiSerialNo($row, $prefixes);
-            if ($serials === null) return null;
-            return implode(',', range(1, count(explode(',', $serials))));
+            return $this->apiTreeCleanValue($this->apiTreePrefixedValue($row, $prefixes, 'asperui'));
         }
 
         // Generate zero-based serials from the configured UI options, not the legacy default.
@@ -2445,9 +2442,35 @@ class model_apiform extends Model
                 }
             }
 
-            $row['valueInHexMin'] = $wireHex;
-            foreach ($prefixes as $prefix) {
-                $row[$prefix . '_valueInHexMin'] = $wireHex;
+            // A dropdown/slider range (00–02, Low/Medium/High) is not padding.
+            // The frameCode byte is the current selection and must not replace
+            // valueInHexMin. Protocol ids still take their real wire byte.
+            $preserveHexRange = false;
+            if (!$isProtocol) {
+                $existingMin = trim((string) $this->apiTreePrefixedValue($row, $prefixes, 'valueInHexMin'));
+                $existingMax = trim((string) $this->apiTreePrefixedValue($row, $prefixes, 'valueInHexMax'));
+                $choiceSources = array(
+                    trim((string) $this->apiTreePrefixedValue($row, $prefixes, 'asperui')),
+                    trim((string) $this->apiTreePrefixedValue($row, $prefixes, 'asperuivalue')),
+                );
+                $choiceCount = 0;
+                foreach ($choiceSources as $choiceSource) {
+                    if ($choiceSource === '') {
+                        continue;
+                    }
+                    $parts = array_filter(array_map('trim', explode(',', $choiceSource)), 'strlen');
+                    $choiceCount = max($choiceCount, count($parts));
+                }
+                $minNorm = strtoupper((string) preg_replace('/[^0-9A-F]/', '', $existingMin));
+                $maxNorm = strtoupper((string) preg_replace('/[^0-9A-F]/', '', $existingMax));
+                $hasRange = $minNorm !== '' && $maxNorm !== '' && $minNorm !== $maxNorm;
+                $preserveHexRange = $choiceCount > 1 || $hasRange;
+            }
+            if (!$preserveHexRange) {
+                $row['valueInHexMin'] = $wireHex;
+                foreach ($prefixes as $prefix) {
+                    $row[$prefix . '_valueInHexMin'] = $wireHex;
+                }
             }
 
             // Protocol ids must store the real wire byte, not the UI label ("Child Lock").

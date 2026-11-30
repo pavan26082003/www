@@ -88,8 +88,8 @@ if ($userId < 1) {
 }
 
 // Warm cache: same JSON shape; keyed by user + schema contentHash/updated stamp when known.
-// photo_webview_v2: bust stale cache that used navigate for profile-photo-options.
-$homeCacheProbeKey = efactor_schema_cache_key(array('api_creation', 'get_schema', 'photo_webview_v2', (string) $userId));
+// home_header_title_v2: bust stale cache with "One\nIntelligent Ecosystem" / missing space.
+$homeCacheProbeKey = efactor_schema_cache_key(array('api_creation', 'get_schema', 'home_header_title_v2', (string) $userId));
 // Probe uses a short-lived sticky key; real key includes contentHash after build.
 $cachedHome = efactor_schema_cache_get($homeCacheProbeKey, 60);
 // Stale HIT without open-url photo actions must rebuild so Account avatar tap works.
@@ -97,7 +97,10 @@ $cachedHasPhotoActions = is_string($cachedHome)
     && strpos($cachedHome, 'profile-photo-options') !== false
     && strpos($cachedHome, 'app-home-page/profile-photo') !== false
     && preg_match('/"profile-photo-options"\s*:\s*\{.{0,500}?"type"\s*:\s*"open-url"/s', $cachedHome) === 1;
-if (is_string($cachedHome) && $cachedHome !== '' && strpos($cachedHome, '"success":true') !== false && $cachedHasPhotoActions) {
+// Stale HIT still carrying the old brand line-break must rebuild.
+$cachedHasCorrectHomeTitle = is_string($cachedHome)
+    && strpos($cachedHome, 'One Intelligent\nEcosystem') !== false;
+if (is_string($cachedHome) && $cachedHome !== '' && strpos($cachedHome, '"success":true') !== false && $cachedHasPhotoActions && $cachedHasCorrectHomeTitle) {
     $cachedHash = '';
     if (preg_match('/"contentHash":"([a-f0-9]+)"/', $cachedHome, $hashMatch)) {
         $cachedHash = substr($hashMatch[1], 0, 32);
@@ -172,6 +175,10 @@ try {
     }
     if (method_exists($model, 'attachProfilePhotoOptions')) {
         $schema = $model->attachProfilePhotoOptions($schema, $userId);
+    }
+    // Global home-header title line-break fix for every user schema (serve-time).
+    if (method_exists($model, 'normalizeHomeHeaderTitleForClient')) {
+        $schema = $model->normalizeHomeHeaderTitleForClient($schema);
     }
 
     $version = (string) ($schema['schemaVersion'] ?? $schema['schema_version'] ?? '1.0.0');

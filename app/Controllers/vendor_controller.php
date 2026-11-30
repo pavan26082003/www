@@ -120,6 +120,10 @@ class vendor_controller extends Security_Controller
 
             ->getResult();
 
+        // Dual modal selector: only user-owned, existing NORMAL models.
+        $view_data['normal_modal_dropdown'] = $this->Vendor_modal
+            ->getNormalVendorModels($user_id);
+
         return $this->template->view('items/modal_vendorproduct', $view_data);
 
     }
@@ -172,7 +176,10 @@ class vendor_controller extends Security_Controller
 
             'version'     => $this->request->getPost('version'),
 
-            'batch'       => $this->request->getPost('batch')
+            'batch'       => $this->request->getPost('batch'),
+            'model_type'  => $this->request->getPost('model_type'),
+            'component_model_1' => $this->request->getPost('component_model_1'),
+            'component_model_2' => $this->request->getPost('component_model_2')
 
         );
 
@@ -486,7 +493,13 @@ class vendor_controller extends Security_Controller
 
         }
 
-        $deleted = $this->Vendor_modal->deletevendorproduct($id);
+        $userId = (int) (session()->get('user_id') ?? ($this->login_user->id ?? 0));
+        if ($userId <= 0) {
+            return $this->response->setStatusCode(401)->setJSON(array(
+                'success' => false, 'message' => 'Session expired.'
+            ));
+        }
+        $deleted = $this->Vendor_modal->deletevendorproduct($id, $userId);
 
         return $this->response->setJSON(array(
 
@@ -702,6 +715,37 @@ class vendor_controller extends Security_Controller
 
         }
 
+        // Batch-load component names for visible dual models only; no per-card queries.
+        $dualIds = array();
+        foreach ($result as $row) {
+            if (($row['model_type'] ?? '') === 'dual') {
+                $dualIds[] = (int) $row['id'];
+            }
+        }
+        $componentMap = array();
+        if ($dualIds && $db->tableExists('vendorproduct_components')) {
+            try {
+                $components = $db->table('vendorproduct_components c')
+                    ->select('c.dual_vendorproduct_id, c.slot_no, v.id, v.modelname, v.modelno, v.model_logo, v.brand, v.category, v.model_version, v.Batch, v.description')
+                    ->join('vendorproducts v', 'v.id = c.component_vendorproduct_id')
+                    ->join('vendorproducts d', 'd.id = c.dual_vendorproduct_id')
+                    ->where('v.user_id', $user_id)
+                    ->where('d.user_id', $user_id)
+                    ->where('v.model_type', 'normal')
+                    ->whereIn('c.dual_vendorproduct_id', $dualIds)
+                    ->orderBy('c.slot_no', 'ASC')->get()->getResultArray();
+                foreach ($components as $component) {
+                    $componentMap[(int) $component['dual_vendorproduct_id']][] = $component;
+                }
+            } catch (\Throwable $e) {
+                log_message('error', 'Vendor component listing failed: ' . $e->getMessage());
+            }
+        }
+        foreach ($result as &$row) {
+            $row['components'] = $componentMap[(int) $row['id']] ?? array();
+        }
+        unset($row);
+
         return $this->response->setJSON(array('data' => $result));
 
     }
@@ -836,6 +880,7 @@ class vendor_controller extends Security_Controller
             'version' => $versionValue,
 
             'batch' => $batchValue,
+            'model_type' => $getValue(array('model_type'), 'normal'),
 
             'model_logo' => (string) $getValue(array('model_logo'), ''),
 

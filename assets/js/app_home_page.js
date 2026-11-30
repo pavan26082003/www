@@ -6,7 +6,8 @@
   var LOGO_URL_LIGHT = 'https://efactor.tech/assets/images/efactor-logo.png';
   var LOGO_URL_DARK = 'https://efactor.tech/assets/images/efactor-logo_light.png';
   var DEFAULT_HEADER_TITLE = 'One Intelligent Ecosystem';
-  var DEFAULT_HEADER_TITLE_DISPLAY = 'One\nIntelligent Ecosystem';
+  // Preview + schema display: "One Intelligent" then newline then "Ecosystem".
+  var DEFAULT_HEADER_TITLE_DISPLAY = 'One Intelligent\nEcosystem';
   var DEFAULT_HEADER_SUBTITLE = 'Connected intelligence';
   var LEGACY_HOME_BRAND_TITLES = {
     'eFactor · IoE': true,
@@ -4332,7 +4333,8 @@
 
   function formatBrandTitleDisplay(title) {
     var text = String(title || DEFAULT_HEADER_TITLE).trim().replace(/\s*\n\s*/g, ' ');
-    if (!text || LEGACY_HOME_BRAND_TITLES[text] || text === DEFAULT_HEADER_TITLE) {
+    var compact = text.replace(/\s+/g, '');
+    if (!text || LEGACY_HOME_BRAND_TITLES[text] || text === DEFAULT_HEADER_TITLE || compact === 'OneIntelligentEcosystem') {
       return DEFAULT_HEADER_TITLE_DISPLAY;
     }
     return text;

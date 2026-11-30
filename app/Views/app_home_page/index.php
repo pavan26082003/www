@@ -250,7 +250,7 @@ $ahpAppJsReadable = is_readable(ahp_asset_file_path('assets/js/app_home_page.js'
                                         <div class="ahp-m-brand">
                                             <div class="ahp-m-logo ahp-m-logo-img" id="ahpLogoIcon"><img src="https://efactor.tech/assets/images/efactor-logo.png" alt="eFactor" data-logo-light="https://efactor.tech/assets/images/efactor-logo.png" data-logo-dark="https://efactor.tech/assets/images/efactor-logo_light.png"></div>
                                             <div>
-                                                <h1 id="ahpHeaderTitle"><?= ahp_h("One\nIntelligent Ecosystem") ?></h1>
+                                                <h1 id="ahpHeaderTitle"><?= ahp_h("One Intelligent\nEcosystem") ?></h1>
                                                 <p id="ahpHeaderSub"><?= ahp_h($layout['header']['subtitle'] ?? 'Connected intelligence') ?></p>
                                             </div>
                                         </div>
