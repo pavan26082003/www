@@ -33,8 +33,12 @@ class DeviceUiSchemaApi extends Controller
             $pageNo = trim((string) ($this->request->getGet('page_no') ?? $this->request->getGet('pageNo') ?? ''));
             $isPartialDelivery = ($part !== '' || $pageNo !== '');
 
-            // Full schema GET may auto-create incomplete schemas. Page/meta GETs must stay read-only/fast.
-            if (!$isPartialDelivery && method_exists($itemsModel, 'autoPersistDeviceUiSchema')) {
+            // Auto-create only when missing. Syncing on every GET blows past the
+            // app's ~20s timeout on large models; write paths already autoPersist.
+            if (!$isPartialDelivery
+                && method_exists($itemsModel, 'hasPersistedDeviceUiSchema')
+                && !$itemsModel->hasPersistedDeviceUiSchema($modelno, $nodeId)
+                && method_exists($itemsModel, 'autoPersistDeviceUiSchema')) {
                 $itemsModel->autoPersistDeviceUiSchema($modelno, $nodeId);
             }
             $schema = $itemsModel->getDeviceUiSchema($modelno, $nodeId);

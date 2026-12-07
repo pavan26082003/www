@@ -4307,6 +4307,19 @@ private function normalizeDeviceUiSchemaForApp(array $schema, $modelno, $nodeId 
 }
 
 /**
+ * Cheap existence check for the GET/schema hot path (no decode / sync / normalize).
+ */
+public function hasPersistedDeviceUiSchema($modelno, $nodeId = '')
+{
+    $modelno = trim((string) $modelno);
+    if ($modelno === '') {
+        return false;
+    }
+    $record = $this->findDeviceUiSchemaRecord($modelno, $nodeId);
+    return is_array($record) && trim((string) ($record['schema_json'] ?? '')) !== '';
+}
+
+/**
  * Single write-side entry point: create or refresh the stored device UI schema
  * from current pages/APIs/page-linking without opening view_page_ui.
  */
@@ -5704,6 +5717,7 @@ public function generateInitialDeviceUiSchema($modelno, $nodeId = '')
         ],
         'theme' => [
             // Runtime appearance: system follows the phone; light/dark stay in-app.
+            // pagePager requires accent|primary, radius.pill, and progress.height.
             'mode' => 'system',
             'defaultMode' => 'system',
             'followSystem' => true,
@@ -5713,7 +5727,18 @@ public function generateInitialDeviceUiSchema($modelno, $nodeId = '')
                 'surface' => '#1E293B',
                 'text' => '#F8FAFC',
                 'accent' => '#60A5FA',
+                'primary' => '#60A5FA',
                 'border' => '#334155',
+            ],
+            'radius' => [
+                'card' => 16,
+                'button' => 14,
+                'pill' => 999,
+            ],
+            'progress' => [
+                'height' => 5,
+                'borderRadius' => 999,
+                'trackColor' => 'rgba(106,142,174,0.18)',
             ],
         ],
         'themes' => [

@@ -144,15 +144,54 @@ if ($revisionOnly) {
     exit();
 }
 
-// Sync linked pages before the cache lookup. A warm cache used to skip this,
-// so pages stayed hidden until somebody opened Studio and clicked Save Changes.
+// Auto-create only when the row is missing. Full mapping sync on every GET made
+// large models exceed the app's ~20s timeout (TimeoutException). Page-linking /
+// API / Studio save paths already call autoPersist — do not rebuild on open.
+$schemaEnsureState = array('attempted' => false, 'ok' => false, 'error' => '', 'detail' => null);
+$schemaRowPresent = is_array($schemaMeta) && $schemaUpdatedAtEarly !== '';
+if ($schemaRowPresent) {
+    $schemaEnsureState = array(
+        'attempted' => true,
+        'ok' => true,
+        'error' => '',
+        'detail' => array('reason' => 'already_present'),
+    );
+} else {
+    try {
+        require_once __DIR__ . '/bootstrap_device_ui_schema.php';
+        if (function_exists('efactor_ensure_device_ui_schema')) {
+            efactor_ensure_device_ui_schema($model_no, $node_id);
+        }
+        if (function_exists('efactor_device_ui_schema_ensure_state')) {
+            $schemaEnsureState = efactor_device_ui_schema_ensure_state();
+        }
+    } catch (Throwable $exception) {
+        $schemaEnsureState['attempted'] = true;
+        $schemaEnsureState['ok'] = false;
+        $schemaEnsureState['error'] = $exception->getMessage();
+        error_log('v8 auto schema sync failed: ' . $exception->getMessage());
+    }
+}
+
+// Re-read meta after ensure so a just-created row is visible to cache + SELECT.
 try {
-    require_once __DIR__ . '/bootstrap_device_ui_schema.php';
-    if (function_exists('efactor_ensure_device_ui_schema')) {
-        efactor_ensure_device_ui_schema($model_no, $node_id);
+    $schemaMetaAfterEnsure = $db->get_row($schemaMetaSql);
+    if (!$schemaMetaAfterEnsure && $requestedNodeId !== '') {
+        $schemaMetaSqlFallback = "SELECT id, updated_at, node_id
+            FROM device_ui_schemas
+            WHERE model_name = '$model_no_sql'
+            ORDER BY updated_at DESC, id DESC
+            LIMIT 1";
+        $schemaMetaAfterEnsure = $db->get_row($schemaMetaSqlFallback);
+    }
+    if (is_array($schemaMetaAfterEnsure)) {
+        $schemaMeta = $schemaMetaAfterEnsure;
+        $schemaUpdatedAtEarly = isset($schemaMeta['updated_at'])
+            ? (string) $schemaMeta['updated_at']
+            : $schemaUpdatedAtEarly;
     }
 } catch (Throwable $exception) {
-    error_log('v8 auto schema sync failed: ' . $exception->getMessage());
+    error_log('v8 schema meta refresh after ensure failed: ' . $exception->getMessage());
 }
 
 $schemaAppearanceMode = 'system';
@@ -272,9 +311,14 @@ if (!$servedFromCache && empty($schema)) {
         error_log('v8 schema diagnostics failed: ' . $exception->getMessage());
     }
 
-    $reason = $knownModels
-        ? 'No published UI schema for this model_no. Publish it from Design Studio, or link its parameters so it can be generated automatically.'
-        : 'model_no is not present in device_ui_schemas. Check the model name spelling used by the app.';
+    $ensureError = trim((string) ($schemaEnsureState['error'] ?? ''));
+    if (!empty($schemaEnsureState['attempted']) && empty($schemaEnsureState['ok']) && $ensureError !== '') {
+        $reason = 'Auto-generate could not persist a UI schema: ' . $ensureError;
+    } elseif ($knownModels) {
+        $reason = 'No published UI schema for this model_no. Publish it from Design Studio, or link its parameters so it can be generated automatically.';
+    } else {
+        $reason = 'model_no is not present in device_ui_schemas. Check the model name spelling used by the app.';
+    }
 
     // Status stays 200: the shipped app treats a non-200 as a transport failure.
     echo json_encode([
@@ -287,6 +331,11 @@ if (!$servedFromCache && empty($schema)) {
         ],
         'availableModels' => $knownModels,
         'availableNodes' => $knownNodes,
+        'autoGenerate' => [
+            'attempted' => !empty($schemaEnsureState['attempted']),
+            'ok' => !empty($schemaEnsureState['ok']),
+            'error' => $ensureError !== '' ? $ensureError : null,
+        ],
     ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     exit();
 }

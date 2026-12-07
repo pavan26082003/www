@@ -86,6 +86,10 @@ class DeviceUiSchemaNormalizer
             'cardStylesApplied'  => 0,
         ];
 
+        // pagePager hard-fails without these tokens. Fill only missing keys so
+        // Studio-authored themes keep their values; auto/bootstrap schemas render.
+        $schema = self::ensurePagerThemeTokens($schema);
+
         if ($nodeId !== '') {
             $schema = self::applyTestNodesNodeDetails($schema, $nodeId, $modelNo);
         }
@@ -2035,6 +2039,109 @@ class DeviceUiSchemaNormalizer
             }
         }
         unset($theme);
+
+        return $schema;
+    }
+
+    /**
+     * Flutter pagePager requires theme.colors.accent|primary, theme.radius.pill,
+     * and progress.height. Only fill absent keys — never overwrite Studio values.
+     */
+    private static function ensurePagerThemeTokens(array $schema): array
+    {
+        if (!isset($schema['theme']) || !is_array($schema['theme'])) {
+            $schema['theme'] = [];
+        }
+
+        if (!isset($schema['theme']['colors']) || !is_array($schema['theme']['colors'])) {
+            $schema['theme']['colors'] = [];
+        }
+
+        $colors =& $schema['theme']['colors'];
+        $accent = '';
+        if (!empty($colors['accent']) && is_string($colors['accent'])) {
+            $accent = trim($colors['accent']);
+        } elseif (!empty($colors['primary']) && is_string($colors['primary'])) {
+            $accent = trim($colors['primary']);
+        }
+        if ($accent === '') {
+            $accent = '#60A5FA';
+        }
+        if (empty($colors['accent']) || !is_string($colors['accent']) || trim($colors['accent']) === '') {
+            $colors['accent'] = $accent;
+        }
+        if (empty($colors['primary']) || !is_string($colors['primary']) || trim($colors['primary']) === '') {
+            $colors['primary'] = $accent;
+        }
+        unset($colors);
+
+        if (!isset($schema['theme']['radius']) || !is_array($schema['theme']['radius'])) {
+            $schema['theme']['radius'] = [];
+        }
+        $radius =& $schema['theme']['radius'];
+        if (!array_key_exists('pill', $radius) || $radius['pill'] === null || $radius['pill'] === '') {
+            $radius['pill'] = 999;
+        }
+        if (!array_key_exists('card', $radius) || $radius['card'] === null || $radius['card'] === '') {
+            $radius['card'] = 16;
+        }
+        if (!array_key_exists('button', $radius) || $radius['button'] === null || $radius['button'] === '') {
+            $radius['button'] = 14;
+        }
+        unset($radius);
+
+        if (!isset($schema['theme']['progress']) || !is_array($schema['theme']['progress'])) {
+            $schema['theme']['progress'] = [];
+        }
+        $progress =& $schema['theme']['progress'];
+        if (!array_key_exists('height', $progress) || $progress['height'] === null || $progress['height'] === '') {
+            $progress['height'] = 5;
+        }
+        if (!array_key_exists('borderRadius', $progress) || $progress['borderRadius'] === null || $progress['borderRadius'] === '') {
+            $progress['borderRadius'] = 999;
+        }
+        if (empty($progress['trackColor']) || !is_string($progress['trackColor'])) {
+            $progress['trackColor'] = 'rgba(106,142,174,0.18)';
+        }
+        unset($progress);
+
+        // Mirror height into existing componentStyles.progress trees only (no new trees).
+        $schema = self::ensureComponentStylesProgressHeight($schema, ['designSystem', 'componentStyles']);
+        $schema = self::ensureComponentStylesProgressHeight(
+            $schema,
+            ['extensions', 'universalUi', 'designSystem', 'componentStyles']
+        );
+        $schema = self::ensureComponentStylesProgressHeight(
+            $schema,
+            ['extensions', 'serverDrivenUi', 'designSystem', 'componentStyles']
+        );
+
+        return $schema;
+    }
+
+    /**
+     * @param array<int, string> $path
+     */
+    private static function ensureComponentStylesProgressHeight(array $schema, array $path): array
+    {
+        $cursor =& $schema;
+        foreach ($path as $segment) {
+            if (!isset($cursor[$segment]) || !is_array($cursor[$segment])) {
+                unset($cursor);
+
+                return $schema;
+            }
+            $cursor =& $cursor[$segment];
+        }
+        if (!isset($cursor['progress']) || !is_array($cursor['progress'])) {
+            $cursor['progress'] = [];
+        }
+        if (!array_key_exists('height', $cursor['progress'])
+            || $cursor['progress']['height'] === null
+            || $cursor['progress']['height'] === '') {
+            $cursor['progress']['height'] = 5;
+        }
+        unset($cursor);
 
         return $schema;
     }

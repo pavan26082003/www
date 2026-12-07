@@ -172,7 +172,7 @@
     'fa-plus', 'fa-minus', 'fa-check', 'fa-times', 'fa-edit', 'fa-trash', 'fa-save', 'fa-sync',
     'fa-chart-bar', 'fa-chart-line', 'fa-chart-pie', 'fa-chart-area', 'fa-mobile-alt', 'fa-desktop', 'fa-laptop', 'fa-tablet-alt',
     'fa-fingerprint', 'fa-id-card', 'fa-qrcode', 'fa-barcode', 'fa-shield-alt', 'fa-lock-open', 'fa-eye', 'fa-eye-slash',
-    'fa-calendar', 'fa-clock', 'fa-hourglass-half', 'fa-history', 'fa-map-marker-alt', 'fa-compass', 'fa-globe', 'fa-building',
+    'fa-calendar', 'fa-calendar-day', 'fa-clock', 'fa-hourglass-half', 'fa-history', 'fa-cloud-sun', 'fa-cloud', 'fa-map-marker-alt', 'fa-compass', 'fa-globe', 'fa-building',
     'fa-briefcase', 'fa-money-bill', 'fa-credit-card', 'fa-shopping-cart', 'fa-box', 'fa-truck', 'fa-warehouse', 'fa-industry',
     'fa-image', 'fa-images', 'fa-camera', 'fa-video', 'fa-music', 'fa-file', 'fa-file-alt', 'fa-folder',
     'fa-envelope', 'fa-comment', 'fa-comments', 'fa-phone', 'fa-sms', 'fa-paper-plane', 'fa-share-alt', 'fa-search',
@@ -754,6 +754,661 @@
     });
   }
 
+  function formatLiveTime() {
+    try {
+      return new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true
+      });
+    } catch (e) {
+      var d = new Date();
+      var h = d.getHours();
+      var m = d.getMinutes();
+      var ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12;
+      if (h === 0) h = 12;
+      return h + ':' + (m < 10 ? '0' : '') + m + ' ' + ampm;
+    }
+  }
+
+  function formatLiveDate() {
+    try {
+      return new Date().toLocaleDateString('en-GB', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short'
+      });
+    } catch (e) {
+      return formatDate();
+    }
+  }
+
+  var liveWeatherCache = {
+    title: '--°',
+    subtitle: 'Weather',
+    fetchedAt: 0,
+    loading: false
+  };
+  var liveNewsCache = {
+    items: [],
+    fetchedAt: 0,
+    loading: false,
+    source: '',
+    retries: 0,
+    cursor: 0,
+    /** cardId -> { faceIndex: storyIndex } — advances on each rotation step */
+    faceMap: {},
+    /** cardId -> last visible face index during cube spin */
+    lastVisibleFace: {},
+    /** cardId -> { faceIndex: true } — first-orbit tracking */
+    visitedFaces: {},
+    /** story indices already shown in the current deck pass (infinite unique until pool wraps) */
+    usedStories: {},
+    /** url -> true — images already warming in browser cache */
+    prefetched: {}
+  };
+  var liveFaceTimer = null;
+  var LIVE_WEATHER_TTL_MS = 10 * 60 * 1000;
+  var LIVE_NEWS_TTL_MS = 15 * 60 * 1000;
+  var LIVE_NEWS_FALLBACK = [
+    {
+      title: 'World headlines',
+      subtitle: 'Live news briefing',
+      body: 'Live world headlines will appear here when the news feed is available.',
+      image: 'https://images.unsplash.com/photo-1504711434969-e33886168f5c?auto=format&fit=crop&w=900&q=80',
+      ageLabel: 'News'
+    },
+    {
+      title: 'Top stories today',
+      subtitle: 'Live news briefing',
+      body: 'Top stories from today will appear here when the news feed is available.',
+      image: 'https://images.unsplash.com/photo-1495020689067-958852a98b85?auto=format&fit=crop&w=900&q=80',
+      ageLabel: 'News'
+    },
+    {
+      title: 'Global updates',
+      subtitle: 'Live news briefing',
+      body: 'Global updates will appear here when the news feed is available.',
+      image: 'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?auto=format&fit=crop&w=900&q=80',
+      ageLabel: 'News'
+    },
+    {
+      title: 'Latest briefing',
+      subtitle: 'Live news briefing',
+      body: 'The latest briefing will appear here when the news feed is available.',
+      image: 'https://images.unsplash.com/photo-1503694978374-8a2fa6063c06?auto=format&fit=crop&w=900&q=80',
+      ageLabel: 'News'
+    }
+  ];
+
+  function weatherCodeLabel(code) {
+    var n = parseInt(code, 10);
+    if (isNaN(n)) return 'Weather';
+    if (n === 0) return 'Clear';
+    if (n <= 3) return 'Partly cloudy';
+    if (n <= 48) return 'Foggy';
+    if (n <= 57) return 'Drizzle';
+    if (n <= 67) return 'Rain';
+    if (n <= 77) return 'Snow';
+    if (n <= 82) return 'Showers';
+    if (n <= 99) return 'Thunderstorm';
+    return 'Weather';
+  }
+
+  function applyLiveWeather(tempC, code) {
+    var temp = Math.round(Number(tempC));
+    if (isNaN(temp)) {
+      liveWeatherCache.title = '--°';
+      liveWeatherCache.subtitle = weatherCodeLabel(code);
+    } else {
+      liveWeatherCache.title = temp + '°';
+      liveWeatherCache.subtitle = weatherCodeLabel(code);
+    }
+    liveWeatherCache.fetchedAt = Date.now();
+    liveWeatherCache.loading = false;
+    syncLiveFaceDom();
+  }
+
+  function fetchLiveWeather(lat, lon) {
+    if (liveWeatherCache.loading) return;
+    if (liveWeatherCache.fetchedAt && (Date.now() - liveWeatherCache.fetchedAt) < LIVE_WEATHER_TTL_MS) return;
+    liveWeatherCache.loading = true;
+    var url = 'https://api.open-meteo.com/v1/forecast'
+      + '?latitude=' + encodeURIComponent(lat)
+      + '&longitude=' + encodeURIComponent(lon)
+      + '&current=temperature_2m,weather_code'
+      + '&timezone=auto';
+    fetch(url, { credentials: 'omit' }).then(function (res) {
+      return res.json();
+    }).then(function (data) {
+      var current = data && data.current ? data.current : {};
+      applyLiveWeather(current.temperature_2m, current.weather_code);
+    }).catch(function () {
+      liveWeatherCache.loading = false;
+      if (!liveWeatherCache.fetchedAt) {
+        liveWeatherCache.title = '--°';
+        liveWeatherCache.subtitle = 'Weather unavailable';
+        syncLiveFaceDom();
+      }
+    });
+  }
+
+  function refreshLiveWeather() {
+    if (liveWeatherCache.fetchedAt && (Date.now() - liveWeatherCache.fetchedAt) < LIVE_WEATHER_TTL_MS) return;
+    // Default: Hyderabad (efactor). Prefer browser geolocation when allowed.
+    var fallbackLat = 17.385;
+    var fallbackLon = 78.4867;
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        function (pos) {
+          fetchLiveWeather(pos.coords.latitude, pos.coords.longitude);
+        },
+        function () {
+          fetchLiveWeather(fallbackLat, fallbackLon);
+        },
+        { maximumAge: 600000, timeout: 4000 }
+      );
+    } else {
+      fetchLiveWeather(fallbackLat, fallbackLon);
+    }
+  }
+
+  function cardDisablesNavigation(card) {
+    if (!card) return false;
+    // News opens its own detail page; only hard-block when explicitly display-only
+    // and not a news widget (Live Clock).
+    if (isNewsCard(card)) return false;
+    return card.disableNavigation === true || card.navigateOnTap === false;
+  }
+
+  function isNewsCard(card) {
+    if (!card) return false;
+    if (String(card.id || '') === 'news') return true;
+    return Array.isArray(card.faces) && card.faces.some(function (f) {
+      return f && String(f.liveSource || '').toLowerCase() === 'news';
+    });
+  }
+
+  function isNewsFace(face, card) {
+    if (face && String(face.liveSource || '').toLowerCase() === 'news') return true;
+    return isNewsCard(card);
+  }
+
+  var NEWS_SEEN_STORAGE_KEY = 'ahp_news_seen_titles_v1';
+
+  function newsTitleKey(title) {
+    return String(title || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+
+  function loadSeenNewsTitleKeys() {
+    try {
+      var raw = window.localStorage && window.localStorage.getItem(NEWS_SEEN_STORAGE_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter(Boolean) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveSeenNewsTitleKeys(keys) {
+    try {
+      if (!window.localStorage) return;
+      if (keys.length > 100) keys = keys.slice(-100);
+      window.localStorage.setItem(NEWS_SEEN_STORAGE_KEY, JSON.stringify(keys));
+    } catch (e) { /* private mode / quota */ }
+  }
+
+  function markNewsTitleSeen(title) {
+    var key = newsTitleKey(title);
+    if (!key) return;
+    var keys = loadSeenNewsTitleKeys();
+    if (keys.indexOf(key) >= 0) return;
+    keys.push(key);
+    saveSeenNewsTitleKeys(keys);
+  }
+
+  /** Put never-seen headlines first so refresh does not restart the same 4 stories. */
+  function orderNewsPoolUnseenFirst(list) {
+    list = Array.isArray(list) ? list.slice() : [];
+    if (!list.length) return list;
+    var seenMap = {};
+    loadSeenNewsTitleKeys().forEach(function (k) { seenMap[k] = true; });
+    var fresh = [];
+    var old = [];
+    list.forEach(function (it) {
+      if (!it) return;
+      if (seenMap[newsTitleKey(it.title)]) old.push(it);
+      else fresh.push(it);
+    });
+    if (!fresh.length) {
+      // Entire pool already viewed — clear history and start a new infinite pass.
+      saveSeenNewsTitleKeys([]);
+      return list;
+    }
+    return fresh.concat(old);
+  }
+
+  function getLiveNewsPool() {
+    return (liveNewsCache.items && liveNewsCache.items.length)
+      ? liveNewsCache.items
+      : LIVE_NEWS_FALLBACK;
+  }
+
+  function getLiveNewsItem(faceIndex, cardId) {
+    var items = getLiveNewsPool();
+    if (!items.length) return null;
+    var fi = Math.max(0, parseInt(faceIndex, 10) || 0);
+    cardId = cardId || 'news';
+    var map = liveNewsCache.faceMap[cardId];
+    if (map && map[fi] != null && items[map[fi]]) {
+      return items[map[fi]];
+    }
+    return items[fi % items.length] || null;
+  }
+
+  /**
+   * Next unused story for a cube face.
+   * Avoids: (1) stories on other faces, (2) stories already used this session,
+   * (3) titles already seen across refreshes (localStorage).
+   */
+  function assignNextNewsStory(cardId, faceIndex) {
+    var items = getLiveNewsPool();
+    if (!items.length) return null;
+    cardId = cardId || 'news';
+    faceIndex = Math.max(0, parseInt(faceIndex, 10) || 0);
+    if (!liveNewsCache.faceMap[cardId]) liveNewsCache.faceMap[cardId] = {};
+    if (!liveNewsCache.usedStories) liveNewsCache.usedStories = {};
+    var map = liveNewsCache.faceMap[cardId];
+    var inUse = {};
+    Object.keys(map).forEach(function (key) {
+      if (String(key) === String(faceIndex)) return;
+      inUse[map[key]] = true;
+    });
+    var persisted = {};
+    loadSeenNewsTitleKeys().forEach(function (k) { persisted[k] = true; });
+    var chosen = null;
+    var tries = 0;
+    var storyIdx;
+    // Pass 1: never-seen + not on other faces.
+    while (tries < items.length) {
+      storyIdx = liveNewsCache.cursor % items.length;
+      liveNewsCache.cursor += 1;
+      tries += 1;
+      if (inUse[storyIdx] || liveNewsCache.usedStories[storyIdx]) continue;
+      if (persisted[newsTitleKey(items[storyIdx].title)]) continue;
+      chosen = storyIdx;
+      break;
+    }
+    // Pass 2: allow previously-seen titles but still unique vs other faces / session used.
+    if (chosen == null) {
+      tries = 0;
+      while (tries < items.length) {
+        storyIdx = liveNewsCache.cursor % items.length;
+        liveNewsCache.cursor += 1;
+        tries += 1;
+        if (inUse[storyIdx] || liveNewsCache.usedStories[storyIdx]) continue;
+        chosen = storyIdx;
+        break;
+      }
+    }
+    // Pass 3: deck exhausted this session — reset session used and continue.
+    if (chosen == null) {
+      liveNewsCache.usedStories = {};
+      Object.keys(inUse).forEach(function (k) { liveNewsCache.usedStories[k] = true; });
+      saveSeenNewsTitleKeys([]);
+      tries = 0;
+      while (tries < items.length) {
+        storyIdx = liveNewsCache.cursor % items.length;
+        liveNewsCache.cursor += 1;
+        tries += 1;
+        if (!inUse[storyIdx]) {
+          chosen = storyIdx;
+          break;
+        }
+      }
+    }
+    if (chosen == null) {
+      chosen = liveNewsCache.cursor % items.length;
+      liveNewsCache.cursor += 1;
+    }
+    map[faceIndex] = chosen;
+    liveNewsCache.usedStories[chosen] = true;
+    return items[chosen] || null;
+  }
+
+  function seedNewsFaceMap(cardId, faceCount) {
+    cardId = cardId || 'news';
+    faceCount = Math.max(1, parseInt(faceCount, 10) || 4);
+    liveNewsCache.faceMap[cardId] = {};
+    liveNewsCache.lastVisibleFace[cardId] = null;
+    liveNewsCache.visitedFaces[cardId] = {};
+    liveNewsCache.usedStories = {};
+    for (var fi = 0; fi < faceCount; fi++) {
+      assignNextNewsStory(cardId, fi);
+    }
+  }
+
+  function prefetchNewsImage(url) {
+    var raw = String(url || '').trim();
+    if (!raw) return;
+    var abs = resolveMediaUrl(raw) || raw;
+    if (liveNewsCache.prefetched[abs]) return;
+    liveNewsCache.prefetched[abs] = true;
+    try {
+      var img = new Image();
+      img.decoding = 'async';
+      img.src = abs;
+    } catch (e) { /* ignore */ }
+  }
+
+  function applyNewsItemToFaceModel(face, item, faceIndex) {
+    if (!face || !item) return false;
+    var changed = face.title !== item.title
+      || face.image !== item.image
+      || face.subtitle !== item.subtitle
+      || face.body !== (item.body || item.subtitle)
+      || face.newsUrl !== (item.url || '');
+    face.liveSource = 'news';
+    face.liveNewsIndex = faceIndex;
+    face.title = item.title;
+    face.label = item.title;
+    face.subtitle = item.subtitle;
+    face.body = item.body || item.subtitle;
+    face.image = item.image;
+    face.newsUrl = item.url || '';
+    face.ageLabel = item.ageLabel || '';
+    return changed;
+  }
+
+  function applyLiveNewsItems(items, source) {
+    var seen = {};
+    var list = [];
+    var placeholders = LIVE_NEWS_FALLBACK;
+    (Array.isArray(items) ? items : []).forEach(function (it, i) {
+      if (!it) return;
+      var title = String(it.title || '').trim();
+      if (!title) return;
+      var image = String(it.image || '').trim()
+        || (placeholders[i % placeholders.length] && placeholders[i % placeholders.length].image)
+        || '';
+      var key = newsTitleKey(title);
+      if (seen[key]) return;
+      seen[key] = true;
+      list.push({
+        title: title,
+        subtitle: String(it.subtitle || it.ageLabel || it.source || 'News').trim() || 'News',
+        body: String(it.body || it.subtitle || it.ageLabel || '').trim(),
+        image: image,
+        url: String(it.url || '').trim(),
+        ageLabel: String(it.ageLabel || '').trim()
+      });
+    });
+    if (!list.length) list = LIVE_NEWS_FALLBACK.slice();
+    // Unseen-first so a page refresh does not replay the same opening headlines.
+    list = orderNewsPoolUnseenFirst(list);
+    liveNewsCache.items = list.slice(0, 24);
+    liveNewsCache.source = source || liveNewsCache.source || '';
+    liveNewsCache.fetchedAt = Date.now();
+    liveNewsCache.loading = false;
+    liveNewsCache.cursor = 0;
+    liveNewsCache.faceMap = {};
+    liveNewsCache.lastVisibleFace = {};
+    liveNewsCache.visitedFaces = {};
+    liveNewsCache.usedStories = {};
+    liveNewsCache.prefetched = {};
+    liveNewsCache.items.forEach(function (it) { prefetchNewsImage(it && it.image); });
+    patchNewsFacesFromCache(true);
+  }
+
+  /**
+   * Paint a hidden cube side (model + DOM). Never remounts the cube.
+   * Writes title/image directly so updates are not lost to stale sync.
+   */
+  function paintNewsFace(cardId, faceIndex, item) {
+    if (!cardId || !item) return;
+    var card = getCardById(cardId);
+    if (!card) return;
+    ensureFaces(card);
+    faceIndex = Math.max(0, parseInt(faceIndex, 10) || 0);
+    // Never mutate the currently visible front face — avoids a visible pop.
+    if (liveNewsCache.lastVisibleFace[cardId] === faceIndex) return;
+    if (card.faces[faceIndex]) {
+      applyNewsItemToFaceModel(card.faces[faceIndex], item, faceIndex);
+    } else if (card.faces.length) {
+      applyNewsItemToFaceModel(card.faces[Math.min(faceIndex, card.faces.length - 1)], item, faceIndex);
+    }
+    prefetchNewsImage(item.image);
+    var root = el.grid || el.phone;
+    if (!root) return;
+    var slot = root.querySelector('[data-card-id="' + cardId + '"]');
+    if (!slot) return;
+    var node = slot.querySelector('.ahp-cube-face[data-face-index="' + faceIndex + '"]');
+    if (!node) {
+      node = slot.querySelector('.ahp-cube-face[data-live-news-index="' + faceIndex + '"]');
+    }
+    if (!node) return;
+    node.setAttribute('data-live-source', 'news');
+    node.setAttribute('data-live-news-index', String(faceIndex));
+    var titleEl = node.querySelector('.face-title');
+    var subEl = node.querySelector('.face-sub');
+    if (titleEl) titleEl.textContent = item.title || '';
+    if (subEl) subEl.textContent = item.subtitle || '';
+    var img = node.querySelector('img.ahp-mixed-bg-img, img.ahp-face-photo, .ahp-start-tile-media img, img');
+    if (img && item.image) {
+      var nextSrc = resolveMediaUrl(item.image) || item.image;
+      if (img.getAttribute('src') !== nextSrc) {
+        img.setAttribute('src', nextSrc);
+        img.classList.remove('is-broken');
+      }
+    }
+  }
+
+  /** Seed unique stories onto news faces, then re-render cubes once. */
+  function patchNewsFacesFromCache(forceReseed) {
+    var items = liveNewsCache.items || [];
+    if (!items.length || !layout || !Array.isArray(layout.cards)) return;
+    var dirtyIds = [];
+    layout.cards.forEach(function (card) {
+      if (!card || !Array.isArray(card.faces) || !card.faces.length) return;
+      if (!isNewsCard(card)) return;
+      card.rotationEnabled = true;
+      while (card.faces.length < 4) {
+        var padFrom = card.faces[0] || {};
+        var clone = JSON.parse(JSON.stringify(padFrom));
+        clone.liveSource = 'news';
+        clone.liveNewsIndex = card.faces.length;
+        clone.title = 'Loading news…';
+        clone.label = 'Loading news…';
+        clone.subtitle = 'Live headlines';
+        card.faces.push(clone);
+      }
+      if (forceReseed || !liveNewsCache.faceMap[card.id]) {
+        seedNewsFaceMap(card.id, 4);
+      }
+      for (var fi = 0; fi < card.faces.length; fi++) {
+        var face = card.faces[fi];
+        if (!face || typeof face !== 'object') continue;
+        face.liveSource = 'news';
+        var item = getLiveNewsItem(fi, card.id);
+        if (!item) continue;
+        applyNewsItemToFaceModel(face, item, fi);
+        prefetchNewsImage(item.image);
+      }
+      dirtyIds.push(card.id);
+    });
+    dirtyIds.forEach(function (id) {
+      try { updateCardSlot(id); } catch (e) { /* ignore */ }
+    });
+    if (dirtyIds.length && selectedCardId && dirtyIds.indexOf(selectedCardId) >= 0) {
+      try { syncCardEditor(true); } catch (e2) { /* ignore */ }
+    }
+  }
+
+  /**
+   * Infinite unique news: 4 physical faces for smooth spin.
+   * Each time a face leaves the front, load the next unused story onto that
+   * hidden side. Titles are remembered in localStorage so refresh continues
+   * with headlines you have not seen yet.
+   */
+  function onNewsCubeFaceChanged(cardId, faceIndex) {
+    if (!cardId) return;
+    var card = getCardById(cardId);
+    if (!isNewsCard(card)) return;
+    faceIndex = Math.max(0, parseInt(faceIndex, 10) || 0);
+    var prev = liveNewsCache.lastVisibleFace[cardId];
+    if (prev === faceIndex) return;
+
+    if (!liveNewsCache.faceMap[cardId]) {
+      seedNewsFaceMap(cardId, 4);
+    }
+
+    // Remember the story now on screen (survives page refresh).
+    var onScreen = getLiveNewsItem(faceIndex, cardId);
+    if (onScreen && onScreen.title) markNewsTitleSeen(onScreen.title);
+
+    liveNewsCache.lastVisibleFace[cardId] = faceIndex;
+
+    // First landing only — keep seeded unique faces for the opening orbit.
+    if (prev == null) return;
+
+    // Face we just left is hidden → paint the next unused story onto it.
+    var item = assignNextNewsStory(cardId, prev);
+    if (item) {
+      paintNewsFace(cardId, prev, item);
+      prefetchNewsImage(item.image);
+    }
+  }
+
+  function fetchLiveNews(force) {
+    if (liveNewsCache.loading) return;
+    if (!force && liveNewsCache.fetchedAt && (Date.now() - liveNewsCache.fetchedAt) < LIVE_NEWS_TTL_MS
+        && liveNewsCache.source && liveNewsCache.source !== 'fallback') {
+      return;
+    }
+    liveNewsCache.loading = true;
+    var base = String((cfg && cfg.apiBase) || '').replace(/\/$/, '');
+    if (!base) {
+      applyLiveNewsItems(LIVE_NEWS_FALLBACK, 'fallback');
+      return;
+    }
+    fetch(base + '/live-news?limit=24', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Accept': 'application/json' }
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }).then(function (data) {
+      var src = (data && data.source) || 'api';
+      applyLiveNewsItems((data && data.items) || [], src);
+      // If API still returned placeholders, retry once after a short delay.
+      if (src === 'fallback' && liveNewsCache.retries < 1) {
+        liveNewsCache.retries += 1;
+        setTimeout(function () { fetchLiveNews(true); }, 4000);
+      }
+    }).catch(function () {
+      liveNewsCache.loading = false;
+      if (!liveNewsCache.fetchedAt || liveNewsCache.source === 'fallback') {
+        applyLiveNewsItems(LIVE_NEWS_FALLBACK, 'fallback');
+      }
+    });
+  }
+
+  function refreshLiveNews() {
+    if (liveNewsCache.fetchedAt && (Date.now() - liveNewsCache.fetchedAt) < LIVE_NEWS_TTL_MS
+        && liveNewsCache.source && liveNewsCache.source !== 'fallback') {
+      return;
+    }
+    fetchLiveNews(liveNewsCache.source === 'fallback');
+  }
+
+  function resolveLiveFaceText(face, cardId) {
+    face = face || {};
+    var src = String(face.liveSource || '').trim().toLowerCase();
+    if (src === 'time') {
+      return { title: formatLiveTime(), subtitle: face.subtitle || 'Local time', liveSource: 'time' };
+    }
+    if (src === 'date') {
+      return { title: formatLiveDate(), subtitle: face.subtitle || 'Today', liveSource: 'date' };
+    }
+    if (src === 'weather') {
+      return {
+        title: liveWeatherCache.title || face.title || '--°',
+        subtitle: liveWeatherCache.subtitle || face.subtitle || 'Weather',
+        liveSource: 'weather'
+      };
+    }
+    if (src === 'news') {
+      var item = getLiveNewsItem(face.liveNewsIndex != null ? face.liveNewsIndex : 0, cardId);
+      return {
+        title: (item && item.title) || face.title || 'News',
+        subtitle: (item && item.subtitle) || face.subtitle || 'Live headlines',
+        image: (item && item.image) || face.image || '',
+        liveSource: 'news'
+      };
+    }
+    return null;
+  }
+
+  function syncLiveFaceNode(node, cardId) {
+    if (!node) return;
+    var src = String(node.getAttribute('data-live-source') || '').toLowerCase();
+    var newsIndex = node.getAttribute('data-live-news-index');
+    var idx = newsIndex != null && newsIndex !== '' ? newsIndex : 0;
+    // Prefer the face-index attribute so padded cube sides still map 0..n uniquely.
+    if ((newsIndex == null || newsIndex === '') && node.getAttribute('data-face-index') != null) {
+      idx = node.getAttribute('data-face-index');
+    }
+    if (!cardId) {
+      var slot = node.closest('[data-card-id]');
+      cardId = slot ? slot.getAttribute('data-card-id') : 'news';
+    }
+    var live = resolveLiveFaceText({
+      liveSource: src,
+      liveNewsIndex: idx
+    }, cardId);
+    if (!live) return;
+    var titleEl = node.querySelector('.face-title');
+    var subEl = node.querySelector('.face-sub');
+    if (titleEl && titleEl.textContent !== live.title) titleEl.textContent = live.title;
+    if (subEl && subEl.textContent !== live.subtitle) subEl.textContent = live.subtitle;
+    if (src === 'news' && live.image) {
+      var img = node.querySelector('img.ahp-mixed-bg-img, img.ahp-face-photo, .ahp-start-tile-media img, img');
+      if (img) {
+        var nextSrc = resolveMediaUrl(live.image) || live.image;
+        if (img.getAttribute('src') !== nextSrc) {
+          img.setAttribute('src', nextSrc);
+          img.classList.remove('is-broken');
+        }
+      }
+    }
+  }
+
+  function syncLiveFaceDom() {
+    // Do NOT pass NodeList.forEach's index as cardId (that was wiping unique news faces).
+    var syncNode = function (node) { syncLiveFaceNode(node); };
+    if (el.grid) {
+      el.grid.querySelectorAll('[data-live-source]').forEach(syncNode);
+    }
+    if (el.phone && el.phone !== el.grid) {
+      el.phone.querySelectorAll('[data-live-source]').forEach(syncNode);
+    }
+    document.querySelectorAll('.ahp-face-preview[data-live-source]').forEach(syncNode);
+  }
+
+  function startLiveFaceTicker() {
+    if (liveFaceTimer) return;
+    refreshLiveWeather();
+    fetchLiveNews(true);
+    syncLiveFaceDom();
+    liveFaceTimer = setInterval(function () {
+      syncLiveFaceDom();
+      refreshLiveWeather();
+      refreshLiveNews();
+    }, 1000);
+  }
+
   var layoutInitialized = false;
   var hasSavedLayout = !!(cfg.hasSavedLayout || (cfg.settingsMeta && cfg.settingsMeta.has_layout));
   var layoutDirty = false;
@@ -1063,6 +1718,15 @@
       if (!card || typeof card !== 'object') return;
       ensureFaces(card, { skipLegacyUpgrade: true });
       promotePhotoImageFitToCover(card);
+      if (normalizeHomeBlockType(card.type) === 'mixed') {
+        ensureMixedBlockDefaults(card);
+      } else {
+        (card.faces || []).forEach(function (face) {
+          if (face && normalizeHomeBlockType(face.type) === 'mixed') {
+            ensureMixedFaceDefaults(face, card);
+          }
+        });
+      }
     });
   }
 
@@ -2142,9 +2806,67 @@
     return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   }
 
-  function getCubeTiming(speed) {
+  /** Per-card face count (1..n). Devices / legacy callers default to the 4-face box. */
+  function normCubeFaceCount(count) {
+    var n = parseInt(count, 10);
+    return n > 0 ? n : CUBE_FACE_COUNT;
+  }
+
+  function getCardFaceCount(cardOrId) {
+    var card = typeof cardOrId === 'string' ? getCardById(cardOrId) : cardOrId;
+    if (!card || !Array.isArray(card.faces) || !card.faces.length) return CUBE_FACE_COUNT;
+    return card.faces.length;
+  }
+
+  /** True when the cube should tumble (2+ faces and rotation enabled). */
+  function isCardRotationActive(cardOrId) {
+    var card = typeof cardOrId === 'string' ? getCardById(cardOrId) : cardOrId;
+    if (!card) return false;
+    if (card.rotationEnabled === false) return false;
+    return getCardFaceCount(card) > 1;
+  }
+
+  /**
+   * Spin / geometry face count.
+   * 1 face → static. 2–4 faces → always the standard 4-sided cube (same tumble as other blocks).
+   * 5+ faces → true N-gon prism.
+   */
+  function getCubeSpinFaceCount(cardOrId) {
+    var n = getCardFaceCount(cardOrId);
+    if (n <= 1) return 1;
+    if (n <= CUBE_FACE_COUNT) return CUBE_FACE_COUNT;
+    return n;
+  }
+
+  /**
+   * Faces drawn on the cube. 2–3 face cards are padded to 4 so rotation matches every other block.
+   */
+  function buildCubeFaceList(card) {
+    card = ensureFaces(card);
+    var faces = Array.isArray(card.faces) ? card.faces : [];
+    if (faces.length <= 1) return faces.slice();
+    if (faces.length >= CUBE_FACE_COUNT) return faces.slice();
+    var out = faces.slice();
+    var i = 0;
+    while (out.length < CUBE_FACE_COUNT) {
+      out.push(faces[i % faces.length]);
+      i += 1;
+    }
+    return out;
+  }
+
+  /** Prism apothem: 4 faces = slotWidth/2 (closed box). 2–3 are padded to 4 so they use the box path. */
+  function cubeHalfDepthForCount(width, count, faceGap) {
+    count = normCubeFaceCount(count);
+    if (count <= 1) return 0;
+    // Standard home cubes (including padded 2–3 face cards) stay on the closed box.
+    if (count <= CUBE_FACE_COUNT) return Math.max(4, width / 2) + (faceGap || 0);
+    return (width / 2) / Math.tan(Math.PI / count) + (faceGap || 0);
+  }
+
+  function getCubeTiming(speed, count) {
     speed = Math.max(4, Number(speed || 16));
-    var segment = speed / CUBE_FACE_COUNT;
+    var segment = speed / normCubeFaceCount(count);
     var rotate = segment * (1 - CUBE_HOLD_RATIO);
     return {
       speed: speed,
@@ -2168,12 +2890,14 @@
     return elapsed;
   }
 
-  function getCubeRotationFromElapsed(elapsed, speed, rotationMul) {
+  function getCubeRotationFromElapsed(elapsed, speed, rotationMul, count) {
     var mul = rotationMul == null ? -1 : rotationMul;
-    var t = getCubeTiming(speed);
-    var segmentIndex = Math.floor(elapsed / t.segment) % CUBE_FACE_COUNT;
+    count = normCubeFaceCount(count);
+    if (count <= 1) return 0;
+    var t = getCubeTiming(speed, count);
+    var segmentIndex = Math.floor(elapsed / t.segment) % count;
     var tInSegment = elapsed % t.segment;
-    var step = cubeSpinStep(mul);
+    var step = cubeSpinStep(mul, count);
     var baseAngle = segmentIndex * step;
     if (tInSegment <= t.hold) return baseAngle;
     var rotateProgress = Math.min(1, (tInSegment - t.hold) / Math.max(0.001, t.rotate));
@@ -2182,38 +2906,42 @@
     return baseAngle + (nextAngle - baseAngle) * easeInOutCubic(rotateProgress);
   }
 
-  function getCubeFaceIndexFromElapsed(elapsed, speed, rotationMul) {
+  function getCubeFaceIndexFromElapsed(elapsed, speed, rotationMul, count) {
     var mul = rotationMul == null ? -1 : rotationMul;
-    var t = getCubeTiming(speed);
-    var segmentIndex = Math.floor(elapsed / t.segment) % CUBE_FACE_COUNT;
+    count = normCubeFaceCount(count);
+    if (count <= 1) return 0;
+    var t = getCubeTiming(speed, count);
+    var segmentIndex = Math.floor(elapsed / t.segment) % count;
     var tInSegment = elapsed % t.segment;
     // Front face follows the completed/current segment angle, not a mid-rotation swap.
     if (tInSegment > t.hold) {
       var rotateProgress = (tInSegment - t.hold) / Math.max(0.001, t.rotate);
       if (rotateProgress >= 1) {
-        return mapSegmentToDisplayFace((segmentIndex + 1) % CUBE_FACE_COUNT, mul);
+        return mapSegmentToDisplayFace((segmentIndex + 1) % count, mul, count);
       }
     }
-    return mapSegmentToDisplayFace(segmentIndex, mul);
+    return mapSegmentToDisplayFace(segmentIndex, mul, count);
   }
 
-  function getCubeInteractionFace(elapsed, speed, rotationMul) {
+  function getCubeInteractionFace(elapsed, speed, rotationMul, count) {
     var mul = rotationMul == null ? -1 : rotationMul;
-    var t = getCubeTiming(speed);
-    var segmentIndex = Math.floor(elapsed / t.segment) % CUBE_FACE_COUNT;
+    count = normCubeFaceCount(count);
+    if (count <= 1) return { face: 0, interactive: true };
+    var t = getCubeTiming(speed, count);
+    var segmentIndex = Math.floor(elapsed / t.segment) % count;
     var tInSegment = elapsed % t.segment;
     if (tInSegment <= t.hold) {
-      return { face: mapSegmentToDisplayFace(segmentIndex, mul), interactive: true };
+      return { face: mapSegmentToDisplayFace(segmentIndex, mul, count), interactive: true };
     }
     var rotateProgress = (tInSegment - t.hold) / Math.max(0.001, t.rotate);
     if (rotateProgress >= 1) {
       return {
-        face: mapSegmentToDisplayFace((segmentIndex + 1) % CUBE_FACE_COUNT, mul),
+        face: mapSegmentToDisplayFace((segmentIndex + 1) % count, mul, count),
         interactive: true
       };
     }
     // During Y turn, keep previous face interactive binding; geometry shows both sides.
-    return { face: mapSegmentToDisplayFace(segmentIndex, mul), interactive: false };
+    return { face: mapSegmentToDisplayFace(segmentIndex, mul, count), interactive: false };
   }
 
   function syncCubeFacePointerState(cube, faceIndex, interactive) {
@@ -2230,9 +2958,9 @@
     return Math.max(2, Math.min(8, speed / CUBE_FACE_COUNT));
   }
 
-  function cardSpeedFromFaceSeconds(faceSec) {
+  function cardSpeedFromFaceSeconds(faceSec, count) {
     var sec = Math.max(2, Math.min(8, parseFloat(faceSec) || 4));
-    return Math.round(sec * CUBE_FACE_COUNT);
+    return Math.round(sec * normCubeFaceCount(count));
   }
 
   function getCardById(cardId) {
@@ -2248,7 +2976,7 @@
 
   function getCardRotationSpeed(cardOrId) {
     var card = typeof cardOrId === 'string' ? getCardById(cardOrId) : cardOrId;
-    return cardSpeedFromFaceSeconds(getCardFaceSec(card));
+    return cardSpeedFromFaceSeconds(getCardFaceSec(card), getCubeSpinFaceCount(card));
   }
 
   function invalidateCardAnimOffset(cardId) {
@@ -2277,45 +3005,50 @@
     return -1;
   }
 
-  function mapSegmentToDisplayFace(segmentIndex, rotationMul) {
-    var seg = Math.max(0, Math.min(3, parseInt(segmentIndex, 10) || 0));
+  function mapSegmentToDisplayFace(segmentIndex, rotationMul, count) {
+    count = normCubeFaceCount(count);
+    var seg = Math.max(0, Math.min(count - 1, parseInt(segmentIndex, 10) || 0));
     var mul = rotationMul == null ? -1 : rotationMul;
     if (mul < 0) return seg;
-    return (CUBE_FACE_COUNT - seg) % CUBE_FACE_COUNT;
+    return (count - seg) % count;
   }
 
-  function cubeAngleForFace(faceIndex, rotationMul) {
-    var fi = Math.max(0, Math.min(3, parseInt(faceIndex, 10) || 0));
-    return -fi * 90;
+  function cubeAngleForFace(faceIndex, rotationMul, count) {
+    count = normCubeFaceCount(count);
+    var fi = Math.max(0, Math.min(count - 1, parseInt(faceIndex, 10) || 0));
+    return -fi * (360 / count);
   }
 
-  function cubeSpinStep(rotationMul) {
-    return rotationMul >= 0 ? 90 : -90;
+  function cubeSpinStep(rotationMul, count) {
+    var step = 360 / normCubeFaceCount(count);
+    return rotationMul >= 0 ? step : -step;
   }
 
-  function nextFaceInSpin(faceIndex, rotationMul) {
-    var fi = Math.max(0, Math.min(3, parseInt(faceIndex, 10) || 0));
-    if (rotationMul >= 0) return (fi + 3) % CUBE_FACE_COUNT;
-    return (fi + 1) % CUBE_FACE_COUNT;
+  function nextFaceInSpin(faceIndex, rotationMul, count) {
+    count = normCubeFaceCount(count);
+    var fi = Math.max(0, Math.min(count - 1, parseInt(faceIndex, 10) || 0));
+    if (rotationMul >= 0) return (fi + count - 1) % count;
+    return (fi + 1) % count;
   }
 
-  function forwardStepsBetween(fromFace, toFace, rotationMul) {
-    fromFace = Math.max(0, Math.min(3, parseInt(fromFace, 10) || 0));
-    toFace = Math.max(0, Math.min(3, parseInt(toFace, 10) || 0));
+  function forwardStepsBetween(fromFace, toFace, rotationMul, count) {
+    count = normCubeFaceCount(count);
+    fromFace = Math.max(0, Math.min(count - 1, parseInt(fromFace, 10) || 0));
+    toFace = Math.max(0, Math.min(count - 1, parseInt(toFace, 10) || 0));
     if (fromFace === toFace) return 0;
     var steps = 0;
     var cursor = fromFace;
-    while (cursor !== toFace && steps < CUBE_FACE_COUNT) {
-      cursor = nextFaceInSpin(cursor, rotationMul);
+    while (cursor !== toFace && steps < count) {
+      cursor = nextFaceInSpin(cursor, rotationMul, count);
       steps++;
     }
     return steps;
   }
 
-  function targetAngleForFaceTransition(fromAngle, fromFace, toFace, rotationMul) {
-    var steps = forwardStepsBetween(fromFace, toFace, rotationMul);
+  function targetAngleForFaceTransition(fromAngle, fromFace, toFace, rotationMul, count) {
+    var steps = forwardStepsBetween(fromFace, toFace, rotationMul, count);
     if (!steps) return fromAngle;
-    return fromAngle + steps * cubeSpinStep(rotationMul);
+    return fromAngle + steps * cubeSpinStep(rotationMul, count);
   }
 
   function shortestAngleDelta(fromAngle, toAngle) {
@@ -2338,16 +3071,17 @@
       return;
     }
 
-    var faceIndex = Math.max(0, Math.min(3, activeFaceIndex));
-    var prevFace = options.fromFace != null ? Math.max(0, Math.min(3, options.fromFace)) : faceIndex;
+    var faceCount = getCardFaceCount(selectedCardId);
+    var faceIndex = Math.max(0, Math.min(faceCount - 1, activeFaceIndex));
+    var prevFace = options.fromFace != null ? Math.max(0, Math.min(faceCount - 1, options.fromFace)) : faceIndex;
     var rotationMul = getCardRotationMul(selectedCardId);
     var currentAngle = cube.dataset.ahpCubeAngle != null
       ? parseFloat(cube.dataset.ahpCubeAngle)
-      : cubeAngleForFace(prevFace, rotationMul);
-    if (isNaN(currentAngle)) currentAngle = cubeAngleForFace(prevFace, rotationMul);
+      : cubeAngleForFace(prevFace, rotationMul, faceCount);
+    if (isNaN(currentAngle)) currentAngle = cubeAngleForFace(prevFace, rotationMul, faceCount);
     var targetAngle = options.animate && prevFace !== faceIndex
-      ? targetAngleForFaceTransition(currentAngle, prevFace, faceIndex, rotationMul)
-      : cubeAngleForFace(faceIndex, rotationMul);
+      ? targetAngleForFaceTransition(currentAngle, prevFace, faceIndex, rotationMul, faceCount)
+      : cubeAngleForFace(faceIndex, rotationMul, faceCount);
 
     cube.classList.add('paused', 'ahp-show-face');
     cube.style.setProperty('--ahp-face-index', faceIndex);
@@ -2398,29 +3132,28 @@
         { type: card.type, title: 'Face 4', icon: 'fa-heart', color: TEMPLATE_FACE_COLORS[3] }
       ];
     }
-    while (card.faces.length < 4) {
-      var padFi = card.faces.length;
-      card.faces.push({
-        type: card.type,
-        title: 'Face ' + (padFi + 1),
-        icon: TEMPLATE_FACE_ICONS[padFi] || 'fa-cube',
-        color: TEMPLATE_FACE_COLORS[padFi] || card.color
-      });
-    }
-    card.faces = card.faces.slice(0, 4);
+    // Faces are user-managed: 1..n faces per card (no padding / truncation to 4).
+    card.faces = card.faces.filter(function (face) { return face != null; });
+    if (!card.faces.length) card.faces = [{ type: card.type, title: card.title || card.label || 'Face 1', icon: card.icon || 'fa-cube', color: card.color }];
     diversifyDuplicateCardFaces(card);
     card.faces.forEach(function (face, fi) {
       if (!face || typeof face !== 'object') return;
+      var faceTypeNow = normalizeFaceContentType(face, card);
       // Only seed Face 1 from card.color — never overwrite other faces' colors.
-      if (fi === 0 && !face.color && card.color) face.color = card.color;
+      // Mixed faces default to transparent (photo shows through); do not force template solids.
+      if (faceTypeNow !== 'mixed') {
+        if (fi === 0 && !face.color && card.color && !isTransparentColor(card.color)) face.color = card.color;
+        if (fi > 0 && !face.color && card.sameFaceColor !== true) {
+          face.color = TEMPLATE_FACE_COLORS[fi] || card.color;
+        }
+      } else if (!Object.prototype.hasOwnProperty.call(face, 'color') || face.color == null || face.color === '') {
+        face.color = 'transparent';
+      }
       if (fi === 0 && !face.textColor && card.textColor) face.textColor = card.textColor;
       if (fi === 0 && !face.iconColor && card.iconColor) face.iconColor = card.iconColor;
-      if (fi > 0 && !face.color && card.sameFaceColor !== true) {
-        face.color = TEMPLATE_FACE_COLORS[fi] || card.color;
-      }
       if (!face.iconColor) face.iconColor = '#ffffff';
       if (!face.textColor && !face.titleTextColor) face.textColor = '#ffffff';
-      face.type = normalizeFaceContentType(face, card);
+      face.type = faceTypeNow;
     });
     if (!options.skipLegacyUpgrade) {
       /* manual CRUD only */
@@ -2434,6 +3167,8 @@
   /** Fix template/legacy tiles that cloned the same title/subtitle onto every cube face. */
   function diversifyDuplicateCardFaces(card) {
     if (!card || !Array.isArray(card.faces) || card.faces.length < 2) return card;
+    // Never rewrite live news faces — they are filled from the rotating story pool.
+    if (isNewsCard(card)) return card;
     var primary = card.faces[0] || {};
     var primaryKey = [
       String(primary.title || primary.label || '').trim().toLowerCase(),
@@ -2454,6 +3189,7 @@
         };
         continue;
       }
+      if (String(face.liveSource || '').toLowerCase() === 'news') continue;
       var key = [
         String(face.title || face.label || '').trim().toLowerCase(),
         String(face.subtitle != null ? face.subtitle : '').trim().toLowerCase(),
@@ -2503,7 +3239,7 @@
     face = face || {};
     var raw = String(face.title || face.label || '').trim();
     if (!raw) return '';
-    if (IMAGE_PLACEHOLDER_OVERLAY_TITLES[raw.toLowerCase()]) return '';
+    if (IMAGE_PLACEHOLDER_OVERLAY_TITLES[raw.toLowerCase()] || /^face ([2-9]|\d{2,})$/i.test(raw)) return '';
     return raw;
   }
 
@@ -2780,12 +3516,75 @@
     }).join('');
   }
 
+  function isTransparentColor(val) {
+    var s = String(val == null ? '' : val).trim().toLowerCase();
+    return !s || s === 'transparent' || s === 'none' || s === 'rgba(0,0,0,0)' || s === '#00000000';
+  }
+
+  function hexToRgbChannels(hex) {
+    var solid = normalizeHex(hex);
+    if (!solid) return { r: 10, g: 12, b: 40 };
+    return {
+      r: parseInt(solid.slice(1, 3), 16),
+      g: parseInt(solid.slice(3, 5), 16),
+      b: parseInt(solid.slice(5, 7), 16)
+    };
+  }
+
+  /** Mixed overlay darkness: 0 = clear photo, ~45 medium, 100 = dark tint. */
+  function normalizeOverlayDarkness(val, fallback) {
+    var n = parseInt(val, 10);
+    if (isNaN(n)) n = fallback != null ? fallback : 45;
+    return Math.max(0, Math.min(100, n));
+  }
+
+  function resolveFaceBgColor(face, card) {
+    face = face || {};
+    card = card || {};
+    var isMixed = normalizeFaceContentType(face, card) === 'mixed'
+      || normalizeHomeBlockType(card.type) === 'mixed';
+    if (Object.prototype.hasOwnProperty.call(face, 'color')) {
+      if (isTransparentColor(face.color)) return 'transparent';
+      if (String(face.color || '').trim()) return String(face.color).trim();
+    }
+    if (isMixed) {
+      if (isTransparentColor(card.color)) return 'transparent';
+      // Mixed defaults to no face fill so the photo stays visible.
+      if (!card.color) return 'transparent';
+    }
+    var raw = String(card.color || '').trim();
+    if (isTransparentColor(raw)) return isMixed ? 'transparent' : '#334155';
+    return raw || '#334155';
+  }
+
   function faceBg(face, card) {
-    var raw = String((face && face.color) || (card && card.color) || '#334155').trim();
-    if (!raw) raw = '#334155';
+    var raw = resolveFaceBgColor(face, card);
+    if (isTransparentColor(raw)) return 'transparent';
     // Metro / Start tiles: flat solid fill so preview matches the color picker exactly.
     if (/gradient/i.test(raw)) return raw;
     return raw;
+  }
+
+  function mixedFaceShellBackground(face, card) {
+    var color = resolveFaceBgColor(face, card);
+    if (isTransparentColor(color) || /gradient/i.test(color)) {
+      return isTransparentColor(color) ? 'transparent' : color;
+    }
+    // Keep photo visible: face color is a soft tint, darkness slider sets strength.
+    var darkness = normalizeOverlayDarkness(face && face.overlayDarkness, 45);
+    var alpha = Math.round((0.12 + (darkness / 100) * 0.78) * 100) / 100;
+    var rgb = hexToRgbChannels(color);
+    return 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' + alpha + ')';
+  }
+
+  function mixedOverlayCssVars(face, card) {
+    var color = resolveFaceBgColor(face, card);
+    var darkness = normalizeOverlayDarkness(face && face.overlayDarkness, 45);
+    var rgb = isTransparentColor(color) ? { r: 10, g: 12, b: 40 } : hexToRgbChannels(color);
+    return {
+      '--ahp-mixed-overlay': String(Math.round((darkness / 100) * 1000) / 1000),
+      '--ahp-mixed-tint-rgb': rgb.r + ', ' + rgb.g + ', ' + rgb.b
+    };
   }
 
   function faceRadius(face, card) {
@@ -2822,6 +3621,7 @@
   function defaultFaceIconSize(type) {
     if (type === 'stat') return 20;
     if (type === 'image') return 18;
+    if (type === 'mixed') return 18;
     return 28;
   }
 
@@ -3189,6 +3989,53 @@
     });
     clearImagePlaceholderOverlayTitles(card);
     return card;
+  }
+
+  /**
+   * Mixed = same rotating cube tile, with optional photo behind title/subtitle.
+   * @param {{forceFaces?: boolean}} [opts] forceFaces=true when converting the whole block to Mixed.
+   */
+  function ensureMixedBlockDefaults(card, opts) {
+    opts = opts || {};
+    if (!card || normalizeHomeBlockType(card.type) !== 'mixed') return card;
+    ensureFaces(card);
+    card.mixedLayout = 'imageBackground';
+    if (!card.imageFit || card.imageFit === 'contain') card.imageFit = 'cover';
+    if (!card.imagePosition) card.imagePosition = 'center';
+    if (card.imageScale == null || card.imageScale === '') card.imageScale = 100;
+    card.faces.forEach(function (face) {
+      if (!face || typeof face !== 'object') return;
+      if (opts.forceFaces) face.type = 'mixed';
+      if (normalizeHomeBlockType(face.type) === 'mixed' || opts.forceFaces) {
+        ensureMixedFaceDefaults(face, card);
+        ensureFaceImageDisplayDefaults(face, card);
+      }
+    });
+    return card;
+  }
+
+  function ensureMixedFaceDefaults(face, card) {
+    face = face || {};
+    card = card || {};
+    face.type = 'mixed';
+    face.mixedLayout = 'imageBackground';
+    // Default face fill is transparent so the background image stays visible.
+    if (!Object.prototype.hasOwnProperty.call(face, 'color') || face.color == null || face.color === '') {
+      face.color = 'transparent';
+    }
+    if (face.overlayDarkness == null || face.overlayDarkness === '') {
+      face.overlayDarkness = 45;
+    } else {
+      face.overlayDarkness = normalizeOverlayDarkness(face.overlayDarkness, 45);
+    }
+    if (!face.imageFit || face.imageFit === 'contain') {
+      face.imageFit = normalizeImageFit(card.imageFit || 'cover');
+    }
+    if (!face.imagePosition) face.imagePosition = normalizeImagePosition(card.imagePosition || 'center');
+    if (face.imageScale == null || face.imageScale === '') {
+      face.imageScale = normalizeImageScale(card.imageScale != null ? card.imageScale : 100);
+    }
+    return face;
   }
 
   function uploadFaceImage(file, meta) {
@@ -3710,8 +4557,20 @@
     var faceText = readFaceEditorText(card, face);
     var title = faceText.label || face.title || face.label || card.title || card.label || '';
     var subtitle = faceText.subtitle || face.subtitle || card.subtitle || '';
+    var liveText = resolveLiveFaceText(face, card && card.id);
+    // News cubes always bind by side index so each of the 4 faces gets its own story.
+    if (isNewsCard(card) || (liveText && liveText.liveSource === 'news')) {
+      liveText = resolveLiveFaceText({ liveSource: 'news', liveNewsIndex: idx }, card.id) || liveText;
+    }
+    if (liveText) {
+      title = liveText.title;
+      subtitle = liveText.subtitle;
+    }
     var value = face.value != null && face.value !== '' ? face.value : (card.value || '');
     var faceImg = String(face.image || ((idx === 0) ? card.image : '') || '').trim();
+    if (liveText && liveText.liveSource === 'news' && liveText.image) {
+      faceImg = String(liveText.image).trim();
+    }
     var imageFit = normalizeImageFit(face.imageFit || card.imageFit || 'cover');
 
     // Image block: full-bleed photo background (cover) so the tile has no blank bars. Title bottom-left.
@@ -3746,6 +4605,33 @@
         '</div>';
     }
 
+    // Mixed: background image (cover) + text above it (glass info panel).
+    if (type === 'mixed') {
+      var liveAttr = liveText && liveText.liveSource
+        ? ' data-live-source="' + esc(liveText.liveSource) + '"'
+        : '';
+      if (liveText && liveText.liveSource === 'news') {
+        // Always use the rendered side index so padded cube faces don't repeat story 0.
+        liveAttr += ' data-live-news-index="' + esc(String(idx)) + '"';
+        title = liveText.title || title;
+        subtitle = liveText.subtitle || subtitle;
+        if (liveText.image) faceImg = String(liveText.image).trim();
+      }
+      return renderMixedFaceHtml(card, face, idx, {
+        tag: 'div',
+        className: 'ahp-cube-face face-' + idx,
+        attrs: ' data-face-index="' + idx + '"' + routeAttr + liveAttr,
+        image: faceImg,
+        title: title,
+        subtitle: subtitle,
+        titleColor: titleColor,
+        subColor: subColor,
+        iconColor: iconColor,
+        showIcon: showIcon,
+        iconClass: iconClass
+      });
+    }
+
     // Mixed / Stack: centered vertical stack — icon/logo → title → subtitle
     if (value !== '' && value != null && String(title).trim() === String(value).trim()) {
       title = face.label || card.label || card.title || '';
@@ -3774,6 +4660,50 @@
       '</div>';
   }
 
+  /** Mixed face markup shared by the live cube and the editor face preview. */
+  function renderMixedFaceHtml(card, face, idx, o) {
+    var baseColor = mixedFaceShellBackground(face, card);
+    var img = String(o.image || '').trim();
+    // Always treat mixed as photo-behind-text (cover), matching Image tiles.
+    var fit = normalizeImageFit(face.imageFit || card.imageFit || 'cover');
+    var displayFace = Object.assign({}, face, {
+      imageFit: fit,
+      imagePosition: face.imagePosition || card.imagePosition || 'center',
+      imageScale: face.imageScale != null ? face.imageScale : (card.imageScale != null ? card.imageScale : 100)
+    });
+    var imgDisplay = resolveFaceImageDisplay(displayFace, card);
+    var shell = styleAttr(Object.assign({
+      background: baseColor,
+      '--ahp-face-bg': baseColor,
+      '--ahp-mixed-base': baseColor,
+      '--ahp-image-object-fit': imgDisplay.fit,
+      '--ahp-image-bg-size': imgDisplay.backgroundSize || imgDisplay.fit,
+      '--ahp-image-position': imgDisplay.objectPosition,
+      'border-radius': faceRadius(face, card) + 'px',
+      '--ahp-face-title-color': o.titleColor || '#ffffff',
+      '--ahp-face-sub-color': o.subColor || '#ffffff',
+      '--ahp-face-icon-color': o.iconColor || '#ffffff',
+      color: '#ffffff'
+    }, mixedOverlayCssVars(face, card), faceTypographyVars(face, card, 'mixed')));
+    var title = String(o.title || '').trim();
+    var subtitle = String(o.subtitle || '').trim();
+    var iconHtml = o.showIcon
+      ? '<span class="ahp-mixed-icon"><i class="' + o.iconClass + ' face-icon" style="color:' + esc(o.iconColor || '#ffffff') + ';font-size:' + faceIconSizeDisplay(face, card, 'mixed') + 'px"></i></span>'
+      : '';
+    return '<' + o.tag + ' class="' + o.className + ' ahp-face-mixed ahp-mixed-bg ahp-image-fit-' + esc(imgDisplay.fit) + (img ? ' ahp-mixed-has-image' : ' ahp-mixed-no-image') + '"' + o.attrs + ' style="' + shell + '">' +
+      (img ? renderFaceImageMedia(img, 'ahp-mixed-bg-img', displayFace, card) : '') +
+      '<span class="ahp-mixed-scrim" aria-hidden="true"></span>' +
+      (o.extraHtml || '') +
+      '<span class="ahp-mixed-panel">' +
+        iconHtml +
+        '<span class="ahp-mixed-text">' +
+          (title ? '<span class="face-title" style="' + faceTextInlineStyle('title', face, card, 'mixed', o.titleColor || '#ffffff') + '">' + esc(title) + '</span>' : '') +
+          (subtitle ? '<span class="ahp-mixed-divider" aria-hidden="true"></span><span class="face-sub" style="' + faceTextInlineStyle('sub', face, card, 'mixed', o.subColor || o.titleColor || '#ffffff') + '">' + esc(subtitle) + '</span>' : '') +
+        '</span>' +
+      '</span>' +
+      '</' + o.tag + '>';
+  }
+
   function renderEditFaceBoard(card) {
     card = ensureFaces(card);
     var radius = cardRadius(card);
@@ -3799,11 +4729,23 @@
     card = ensureFaces(card);
     var freeze = editMode && activeMenuKey === 'cards' && selectedCardId === card.id && cardEditorCardId === card.id;
     var offset = getCardAnimOffset(card.id, index);
-    var facesHtml = card.faces.map(function (f, i) { return renderCubeFace(card, f, i); }).join('');
+    var realFaceCount = card.faces.length;
+    var spinFaces = buildCubeFaceList(card);
+    // Only 5+ faces use the N-gon prism. 2–3 are padded to the same 4-face cube as everything else.
+    var isPrism = spinFaces.length > CUBE_FACE_COUNT;
+    var facesHtml = spinFaces.map(function (f, i) {
+      // Cube sides use face-0..face-3. Prism (5+) places by --ahp-fi.
+      var faceHtml = renderCubeFace(card, f, i);
+      return isPrism ? faceHtml.replace(' style="', ' style="--ahp-fi:' + i + ';') : faceHtml;
+    }).join('');
     var defFace = getDefaultFace(card);
-    var faceIndex = freeze ? activeFaceIndex : defFace;
+    var faceIndex = freeze ? Math.min(activeFaceIndex, Math.max(0, realFaceCount - 1)) : defFace;
     var radius = cardRadius(card);
-    return '<div class="ahp-cube' + (freeze ? ' paused ahp-show-face' : '') + '" style="--ahp-cube-delay:' + offset + 's;--ahp-card-radius:' + radius + 'px;--ahp-face-index:' + faceIndex + '">' + facesHtml + '</div>';
+    var prismAttr = isPrism ? ' data-face-count="' + spinFaces.length + '"' : '';
+    var prismVars = isPrism ? ';--ahp-face-step:' + (360 / spinFaces.length) + 'deg' : '';
+    var rotationOff = freeze || !isCardRotationActive(card);
+    var newsCubeAttr = isNewsCard(card) ? ' data-live-news-cube="1"' : '';
+    return '<div class="ahp-cube' + (rotationOff ? ' paused' : '') + (freeze ? ' ahp-show-face' : '') + '"' + prismAttr + newsCubeAttr + ' style="--ahp-cube-delay:' + offset + 's;--ahp-card-radius:' + radius + 'px;--ahp-face-index:' + faceIndex + prismVars + '">' + facesHtml + '</div>';
   }
 
   function renderFacePreview(card, face, idx) {
@@ -3832,6 +4774,42 @@
         (!img ? '<span class="ahp-face-image-hint">No image URL</span>' : '') +
         '</button>';
     }
+    if (type === 'mixed') {
+      // Compact typography for the narrow 4-up editor strip (avoids 1-letter vertical wrap).
+      var previewFace = Object.assign({}, face, {
+        iconSize: Math.min(12, faceIconSizeDisplay(face, card, 'mixed')),
+        titleFontSize: Math.min(10, faceTitleSizeDisplay(face, card, 'mixed')),
+        subFontSize: Math.min(8, faceSubSizeDisplay(face, card, 'mixed'))
+      });
+      var previewLive = resolveLiveFaceText(face, card && card.id);
+      if (isNewsCard(card) || (previewLive && previewLive.liveSource === 'news')) {
+        previewLive = resolveLiveFaceText({ liveSource: 'news', liveNewsIndex: idx }, card.id) || previewLive;
+      }
+      var previewTitle = previewLive ? previewLive.title : label;
+      var previewSub = previewLive ? previewLive.subtitle : sub;
+      var previewLiveAttr = previewLive && previewLive.liveSource
+        ? ' data-live-source="' + esc(previewLive.liveSource) + '"'
+        : '';
+      if (previewLive && previewLive.liveSource === 'news') {
+        previewLiveAttr += ' data-live-news-index="' + esc(String(idx)) + '"';
+      }
+      var previewImg = String(face.image || (idx === 0 ? card.image : '') || '').trim();
+      if (previewLive && previewLive.image) previewImg = String(previewLive.image).trim();
+      return renderMixedFaceHtml(card, previewFace, idx, {
+        tag: 'button',
+        className: previewClass + ' ahp-face-preview-mixed',
+        attrs: ' type="button" data-face="' + idx + '"' + previewLiveAttr,
+        image: previewImg,
+        title: previewTitle,
+        subtitle: previewSub,
+        titleColor: faceTitleColor(face, card),
+        subColor: faceSubColor(face, card),
+        iconColor: faceIconColor(face, card),
+        showIcon: showIcon,
+        iconClass: 'fas ' + esc(normalizeFaIcon(face.icon || card.icon || 'fa-th-large')),
+        extraHtml: '<span class="ahp-face-drag-handle" title="Drag to reorder" aria-label="Drag to reorder"><i class="fas fa-grip-lines"></i></span>'
+      });
+    }
     if (type === 'stat') {
       return '<button type="button" class="' + previewClass + '" data-face="' + idx + '" style="' + shell + '">' +
         '<span class="ahp-face-drag-handle" title="Drag to reorder" aria-label="Drag to reorder"><i class="fas fa-grip-lines"></i></span>' +
@@ -3854,7 +4832,82 @@
       '<div class="ahp-card-face-preview-head"><span>Face preview</span><small>Click to edit - drag to reorder</small></div>' +
       '<div class="ahp-card-face-preview-grid">' +
       card.faces.map(function (face, i) { return renderFacePreview(card, face, i); }).join('') +
-      '</div></div>';
+      '</div>' +
+      '<div class="ahp-face-crud-row">' +
+      '<button type="button" class="ahp-tool-btn ahp-face-add-btn" data-face-crud="add"><i class="fas fa-plus"></i> Add face</button>' +
+      '<button type="button" class="ahp-tool-btn ahp-tool-btn-danger ahp-face-remove-btn" data-face-crud="remove"' + (card.faces.length <= 1 ? ' disabled' : '') + '><i class="fas fa-minus"></i> Remove face</button>' +
+      '</div>' +
+      '<p class="ahp-tool-hint ahp-face-crud-hint">' + card.faces.length + ' face' + (card.faces.length === 1 ? '' : 's') + ' on this card. Remove deletes the selected face.</p>' +
+      '</div>';
+  }
+
+  /** Add a new face to the selected card (no upper limit). */
+  function addFaceToSelectedCard() {
+    var card = getCardById(selectedCardId);
+    if (!card) return;
+    applyCardEditor({ faceIndex: activeFaceIndex, skipColorFieldResync: true });
+    commitLayoutHistoryBeforeChange();
+    ensureFaces(card);
+    var fi = card.faces.length;
+    var blockType = normalizeHomeBlockType(card.type);
+    var nextFace = {
+      type: blockType,
+      title: 'Face ' + (fi + 1),
+      label: 'Face ' + (fi + 1),
+      subtitle: '',
+      icon: TEMPLATE_FACE_ICONS[fi % TEMPLATE_FACE_ICONS.length] || 'fa-cube',
+      color: blockType === 'mixed'
+        ? (card.sameFaceColor === true ? (isTransparentColor(card.color) ? 'transparent' : (card.color || 'transparent')) : 'transparent')
+        : (card.sameFaceColor === true
+          ? (card.color || TEMPLATE_FACE_COLORS[0])
+          : (TEMPLATE_FACE_COLORS[fi % TEMPLATE_FACE_COLORS.length] || card.color)),
+      textColor: card.sameFaceTextColor === true && card.textColor ? card.textColor : '#ffffff',
+      iconColor: card.sameFaceTextColor === true && card.iconColor ? card.iconColor : '#ffffff'
+    };
+    if (blockType === 'mixed') {
+      nextFace.overlayDarkness = 45;
+      ensureMixedFaceDefaults(nextFace, card);
+    }
+    card.faces.push(nextFace);
+    invalidateCardAnimOffset(card.id);
+    activeFaceIndex = fi;
+    syncCardEditor(true);
+    updateCardSlot(card.id);
+    markLayoutDirty({ historyNow: true });
+    showToast('Face ' + (fi + 1) + ' added');
+  }
+
+  /** Remove the selected face (a card keeps at least 1 face). */
+  function removeFaceFromSelectedCard() {
+    var card = getCardById(selectedCardId);
+    if (!card) return;
+    ensureFaces(card);
+    if (card.faces.length <= 1) {
+      showToast('A card needs at least one face');
+      return;
+    }
+    commitLayoutHistoryBeforeChange();
+    var removeIndex = Math.max(0, Math.min(card.faces.length - 1, activeFaceIndex));
+    card.faces.splice(removeIndex, 1);
+    card.defaultFace = 0;
+    activeFaceIndex = Math.min(removeIndex, card.faces.length - 1);
+    invalidateCardAnimOffset(card.id);
+    syncCardEditor(true);
+    updateCardSlot(card.id);
+    markLayoutDirty({ historyNow: true });
+    showToast('Face ' + (removeIndex + 1) + ' removed');
+  }
+
+  function bindFaceCrudButtons(panel) {
+    if (!panel || panel._ahpFaceCrudBound) return;
+    panel._ahpFaceCrudBound = true;
+    panel.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-face-crud]');
+      if (!btn || btn.disabled) return;
+      e.preventDefault();
+      if (btn.getAttribute('data-face-crud') === 'add') addFaceToSelectedCard();
+      else removeFaceFromSelectedCard();
+    });
   }
 
   function refreshMobileCardFacePreview() {
@@ -3865,7 +4918,7 @@
 
   function selectActiveFace(faceIndex, options) {
     options = options || {};
-    faceIndex = Math.max(0, Math.min(3, parseInt(faceIndex, 10) || 0));
+    faceIndex = Math.max(0, Math.min(getCardFaceCount(selectedCardId) - 1, parseInt(faceIndex, 10) || 0));
     var prevFace = activeFaceIndex;
     // Persist the face we are leaving — never write the new face's picker into the old face.
     if (selectedCardId && prevFace !== faceIndex) {
@@ -3884,7 +4937,7 @@
           node.classList.toggle('active', fi === activeFaceIndex);
         });
         var sectionTitle = panel.querySelector('.ahp-face-editor .ahp-style-section-title');
-        if (sectionTitle) sectionTitle.textContent = 'Face ' + (activeFaceIndex + 1) + ' of 4';
+        if (sectionTitle) sectionTitle.textContent = 'Face ' + (activeFaceIndex + 1) + ' of ' + getCardFaceCount(selectedCardId);
         syncCardEditorColorFields(layout.cards.find(function (c) { return c.id === selectedCardId; }));
       }
     }
@@ -3980,12 +5033,12 @@
   }
 
   function applyColorToAllFaces(card, color) {
-    if (!card || !color) return;
+    if (!card || (color == null || color === '')) return;
     ensureFaces(card);
-    card.color = color;
+    card.color = isTransparentColor(color) ? 'transparent' : color;
     card.sameFaceColor = true;
     (card.faces || []).forEach(function (face) {
-      if (face && typeof face === 'object') face.color = color;
+      if (face && typeof face === 'object') face.color = card.color;
     });
   }
 
@@ -4157,6 +5210,8 @@
     syncCubeRotation(el.grid);
     syncGridLayoutVars();
     requestAnimationFrame(applyPreviewZoom);
+    startLiveFaceTicker();
+    syncLiveFaceDom();
   }
 
   function updateLegacyBlockCount() {
@@ -4450,10 +5505,10 @@
     var cardId = slot ? slot.getAttribute('data-card-id') : '';
     var cardIndex = parseInt(slot ? slot.getAttribute('data-card-index') : '0', 10) || 0;
     if (cube && cube.classList.contains('ahp-show-face')) {
-      return Math.max(0, Math.min(3, parseInt(cube.style.getPropertyValue('--ahp-face-index'), 10) || 0));
+      return Math.max(0, Math.min(getCardFaceCount(cardId) - 1, parseInt(cube.style.getPropertyValue('--ahp-face-index'), 10) || 0));
     }
     var elapsed = getCubeElapsedSeconds(cardId, cardIndex, false, null);
-    return getCubeFaceIndexFromElapsed(elapsed, getCardRotationSpeed(cardId), getCardRotationMul(cardId));
+    return getCubeFaceIndexFromElapsed(elapsed, getCardRotationSpeed(cardId), getCardRotationMul(cardId), getCubeSpinFaceCount(cardId));
   }
 
   function normalizePreviewRoute(route) {
@@ -4548,8 +5603,15 @@
     var card = (layout.cards || []).find(function (c) { return c.id === cardId; });
     if (!card) return;
     ensureFaces(card);
-    faceIndex = Math.max(0, Math.min(3, parseInt(faceIndex, 10) || 0));
+    faceIndex = Math.max(0, Math.min(card.faces.length - 1, parseInt(faceIndex, 10) || 0));
     var face = card.faces[faceIndex] || {};
+    // News → dedicated article page (image + full text + back).
+    if (isNewsFace(face, card)) {
+      openNewsDetailPage(card, faceIndex);
+      return;
+    }
+    // Live Clock and other display-only widgets stay non-navigating.
+    if (cardDisablesNavigation(card)) return;
     var side = ['Front', 'Right', 'Back', 'Left'][faceIndex] || ('Face ' + (faceIndex + 1));
     var fallbackFacePage = {
       cardId: card.id,
@@ -4571,6 +5633,29 @@
       side: side,
       fallbackFacePage: fallbackFacePage
     });
+  }
+
+  function openNewsDetailPage(card, faceIndex) {
+    ensureFaces(card);
+    faceIndex = Math.max(0, Math.min(card.faces.length - 1, parseInt(faceIndex, 10) || 0));
+    var face = card.faces[faceIndex] || {};
+    var live = resolveLiveFaceText({ liveSource: 'news', liveNewsIndex: faceIndex }, card.id) || {};
+    var item = getLiveNewsItem(faceIndex, card.id) || {};
+    layout.activeFacePage = {
+      kind: 'news',
+      cardId: card.id,
+      faceIndex: faceIndex,
+      title: live.title || face.title || item.title || 'News',
+      subtitle: live.subtitle || face.subtitle || item.subtitle || '',
+      body: item.body || face.body || live.subtitle || face.subtitle || '',
+      image: live.image || face.image || item.image || '',
+      url: item.url || face.newsUrl || face.route || '',
+      ageLabel: item.ageLabel || face.ageLabel || 'Live',
+      icon: face.icon || card.icon || 'fa-newspaper',
+      color: '#0f172a',
+      side: 'News'
+    };
+    switchPage('face-detail');
   }
 
   function switchPage(pageId, fromMenu) {
@@ -4911,12 +5996,12 @@
     }
 
     if (pageId === 'face-detail' && layout.activeFacePage) {
-      title = layout.activeFacePage.title;
-      icon = normalizeFaIcon(layout.activeFacePage.icon);
-      color = layout.activeFacePage.color || color;
-      hint = layout.activeFacePage.route
-        ? ('Preview for route ' + layout.activeFacePage.route + '. This URL/page will open in the mobile app.')
-        : ('Dummy page for ' + title + '. This is where the ' + title + ' related content will open in the app.');
+      if (layout.activeFacePage.kind === 'news') {
+        renderNewsDetailPage(color);
+        return;
+      }
+      renderFaceDetailPage(color);
+      return;
     } else if (pageId === 'reports') {
       hint = 'Dummy reports page with usage, activity, and performance summary.';
     } else if (pageId === 'alerts') {
@@ -4930,16 +6015,56 @@
     if (box) {
       box.classList.remove('ahp-profile-page');
       box.classList.remove('ahp-face-detail-page');
+      box.classList.remove('ahp-news-detail-page');
     }
     if (titleEl) titleEl.textContent = title;
-    if (iconEl) iconEl.className = 'fas ' + icon;
-    if (iconEl) iconEl.style.color = color;
+    if (iconEl) {
+      iconEl.className = 'fas ' + icon;
+      iconEl.style.color = color;
+      iconEl.classList.remove('ahp-is-hidden');
+    }
     if (hintEl) {
       hintEl.innerHTML = brandBarHtml(title) + '<p class="ahp-placeholder-copy">' + esc(hint) + '</p>';
     }
     if (box) box.style.setProperty('--ahp-detail-color', color);
   }
 
+  function renderNewsDetailPage(fallbackColor) {
+    var data = layout.activeFacePage || {};
+    var titleEl = document.getElementById('ahpPlaceholderTitle');
+    var iconEl = document.getElementById('ahpPlaceholderIcon');
+    var hintEl = document.getElementById('ahpPlaceholderHint');
+    var box = document.querySelector('#ahpPlaceholderPage .ahp-page-placeholder');
+    var color = data.color || fallbackColor || '#0f172a';
+    var img = resolveMediaUrl(data.image || '') || String(data.image || '').trim();
+    var bodyText = String(data.body || data.subtitle || '').trim();
+    if (titleEl) titleEl.textContent = '';
+    if (iconEl) iconEl.className = 'fas fa-newspaper ahp-is-hidden';
+    if (!hintEl || !box) return;
+    box.classList.remove('ahp-profile-page');
+    box.classList.remove('ahp-face-detail-page');
+    box.classList.add('ahp-news-detail-page');
+    box.style.setProperty('--ahp-detail-color', color);
+    hintEl.innerHTML =
+      '<div class="ahp-news-detail-hero">' +
+        '<button type="button" class="ahp-news-detail-back" data-face-back aria-label="Back"><i class="fas fa-arrow-left"></i></button>' +
+        (img
+          ? '<img src="' + esc(img) + '" alt="">'
+          : '<div style="min-height:210px;display:grid;place-items:center;color:#94a3b8"><i class="fas fa-newspaper" style="font-size:42px"></i></div>') +
+      '</div>' +
+      '<div class="ahp-news-detail-body">' +
+        '<div class="ahp-news-kicker">' + esc(data.ageLabel || 'Live news') + '</div>' +
+        '<h2>' + esc(data.title || 'News') + '</h2>' +
+        '<p class="ahp-news-copy">' + esc(bodyText || 'Full story opens here.') + '</p>' +
+      '</div>';
+    var back = hintEl.querySelector('[data-face-back]');
+    if (back) {
+      back.addEventListener('click', function () {
+        delete layout.activeFacePage;
+        switchPage('home');
+      });
+    }
+  }
 
   function renderFaceDetailPage(fallbackColor) {
     var data = layout.activeFacePage || {};
@@ -4952,6 +6077,7 @@
     if (iconEl) iconEl.className = 'fas fa-cube ahp-is-hidden';
     if (!hintEl || !box) return;
     box.classList.remove('ahp-profile-page');
+    box.classList.remove('ahp-news-detail-page');
     box.classList.add('ahp-face-detail-page');
     box.style.setProperty('--ahp-detail-color', color);
     hintEl.innerHTML =
@@ -4969,7 +6095,10 @@
       '</div>' +
       '<button type="button" class="ahp-face-detail-primary">' + esc(data.actionText || 'Open details') + '</button>';
     var back = hintEl.querySelector('[data-face-back]');
-    if (back) back.addEventListener('click', function () { switchPage('home'); });
+    if (back) back.addEventListener('click', function () {
+      delete layout.activeFacePage;
+      switchPage('home');
+    });
     var primaryBtn = hintEl.querySelector('.ahp-face-detail-primary');
     if (primaryBtn && data.route) {
       primaryBtn.addEventListener('click', function () {
@@ -5953,7 +7082,7 @@
     var deviceId = isDevice ? cardId : null;
     var elapsed = getCubeElapsedSeconds(isDevice ? null : cardId, cardIndex, isDevice, isDevice ? cardId : null);
     var rotationMul = isDevice ? -1 : getCardRotationMul(cardId);
-    return getCubeFaceIndexFromElapsed(elapsed, speed, rotationMul);
+    return getCubeFaceIndexFromElapsed(elapsed, speed, rotationMul, isDevice ? CUBE_FACE_COUNT : getCubeSpinFaceCount(cardId));
   }
 
   function applyActiveFaceInEditMode(cube) {
@@ -6006,7 +7135,8 @@
       var height = host.offsetHeight || host.clientHeight || 0;
       if (!width || !height) return;
       // Closed solid cube (demo.mp4): halfDepth = slotWidth/2 (+ optional faceGap override).
-      var half = Math.max(4, width / 2) + faceGap;
+      // Non-4 face cards use an N-sided prism (apothem); 4 faces stay identical to the box.
+      var half = cubeHalfDepthForCount(width, cube.getAttribute('data-face-count'), faceGap);
       var depth = half * 2;
       var vars = {
         '--ahp-cube-width': width + 'px',
@@ -6044,7 +7174,7 @@
         if (slot) {
           // offsetWidth = layout px (ignores preview scale transform)
           var w = slot.offsetWidth || slot.clientWidth || 0;
-          half = w > 0 ? (w / 2) + resolveCubeFaceGapPx() : 0; // faceGap defaults 0 (closed cube)
+          half = w > 0 ? cubeHalfDepthForCount(w, cube.getAttribute('data-face-count'), resolveCubeFaceGapPx()) : 0; // faceGap defaults 0 (closed cube)
         }
       }
     }
@@ -6057,9 +7187,15 @@
     root.querySelectorAll('.ahp-cube:not(.ahp-application-cube)').forEach(function (cube) {
       var slot = cube.closest('[data-card-id],[data-device-id]');
       var cardId = slot ? slot.getAttribute('data-card-id') : null;
+      var slotFaceCount = cardId ? getCubeSpinFaceCount(cardId) : CUBE_FACE_COUNT;
+      if (cardId && !isCardRotationActive(cardId) && !cube.classList.contains('ahp-show-face')) {
+        cube.classList.add('paused');
+      }
       if (cube.classList.contains('ahp-show-face')) {
         var faceIndex = parseInt(cube.style.getPropertyValue('--ahp-face-index') || '0', 10) || 0;
-        var angle = cubeAngleForFace(faceIndex, cardId ? getCardRotationMul(cardId) : -1);
+        // Frozen edit preview uses real face index on the standard 90° cube.
+        var showCount = Math.max(slotFaceCount, getCardFaceCount(cardId));
+        var angle = cubeAngleForFace(faceIndex, cardId ? getCardRotationMul(cardId) : -1, showCount <= 1 ? 1 : CUBE_FACE_COUNT);
         if (!cube.classList.contains('ahp-face-animating')) {
           cube.style.transform = cubeParentTransform(angle, cube);
           cube.dataset.ahpCubeAngle = String(angle);
@@ -6069,9 +7205,9 @@
       }
       cube.classList.remove('ahp-face-animating');
       if (cube.classList.contains('paused')) {
-        cube.style.removeProperty('transform');
-        delete cube.dataset.ahpCubeAngle;
-        syncCubeFacePointerState(cube, 0, false);
+        cube.style.transform = cubeParentTransform(0, cube);
+        cube.dataset.ahpCubeAngle = '0';
+        syncCubeFacePointerState(cube, 0, !editMode);
         return;
       }
       if (!slot) return;
@@ -6089,12 +7225,17 @@
         ? Math.max(8, Number(getTheme().cardSpeed || 16))
         : getCardRotationSpeed(cardId);
       var rotationMul = cardId ? getCardRotationMul(cardId) : -1;
-      var angle = getCubeRotationFromElapsed(elapsed, speed, rotationMul);
-      var interaction = getCubeInteractionFace(elapsed, speed, rotationMul);
+      slotFaceCount = cardId ? getCubeSpinFaceCount(cardId) : CUBE_FACE_COUNT;
+      var angle = getCubeRotationFromElapsed(elapsed, speed, rotationMul, slotFaceCount);
+      var interaction = getCubeInteractionFace(elapsed, speed, rotationMul, slotFaceCount);
       cube.style.transition = 'none';
       cube.style.transform = cubeParentTransform(angle, cube);
       cube.dataset.ahpCubeAngle = String(angle);
       syncCubeFacePointerState(cube, interaction.face, interaction.interactive && !editMode);
+      // News: on every face-index change, refresh the hidden previous face (infinite unique pool).
+      if (cardId && cube.getAttribute('data-live-news-cube') === '1') {
+        onNewsCubeFaceChanged(cardId, interaction.face);
+      }
     });
   }
 
@@ -6903,6 +8044,7 @@
   }
 
   function colorToPickerHex(value) {
+    if (isTransparentColor(value)) return '#787878';
     if (!value) return '#000000';
     var solid = normalizeHex(value);
     if (solid) return solid;
@@ -6913,14 +8055,17 @@
   function getBackgroundColorVal(id) {
     var hexIn = document.getElementById(id + 'Hex');
     var colorIn = document.getElementById(id);
+    if (colorIn && colorIn.getAttribute('data-transparent') === '1') return 'transparent';
     if (hexIn && hexIn.value) {
       var raw = hexIn.value.trim();
+      if (isTransparentColor(raw)) return 'transparent';
       if (isGradientColor(raw) || /^rgb/i.test(raw)) return raw;
       var fromHex = normalizeHex(raw);
       if (fromHex) return fromHex;
     }
     if (colorIn) {
       var stored = colorIn.getAttribute('data-bg-value');
+      if (isTransparentColor(stored)) return 'transparent';
       if (stored) return stored;
       return normalizeHex(colorIn.value) || colorIn.value || '';
     }
@@ -6928,17 +8073,28 @@
   }
 
   function setBackgroundColorField(id, cssValue) {
-    var val = cssValue || '#000000';
+    var transparent = isTransparentColor(cssValue);
+    var val = transparent ? 'transparent' : (cssValue || '#000000');
     var colorIn = document.getElementById(id);
     var hexIn = document.getElementById(id + 'Hex');
     var preview = document.getElementById(id + 'Preview');
+    var clearBtn = document.getElementById(id + 'Clear');
     var pickerHex = colorToPickerHex(val);
     if (colorIn) {
       colorIn.value = pickerHex;
       colorIn.setAttribute('data-bg-value', val);
+      if (transparent) colorIn.setAttribute('data-transparent', '1');
+      else colorIn.removeAttribute('data-transparent');
     }
-    if (hexIn) hexIn.value = isGradientColor(val) ? val : (normalizeHex(val) || val);
-    if (preview) preview.style.background = val;
+    if (hexIn) {
+      hexIn.value = transparent ? 'transparent' : (isGradientColor(val) ? val : (normalizeHex(val) || val));
+      hexIn.placeholder = transparent ? 'transparent' : '#000000';
+    }
+    if (preview) {
+      preview.style.background = transparent ? '' : val;
+      preview.classList.toggle('is-transparent', transparent);
+    }
+    if (clearBtn) clearBtn.hidden = transparent;
   }
 
   function updateColorUi(colorId) {
@@ -6957,12 +8113,18 @@
     var colorIn = document.getElementById(colorId);
     if (!colorIn) return;
     var css = colorIn.getAttribute('data-bg-value') || colorIn.value;
+    var transparent = isTransparentColor(css) || colorIn.getAttribute('data-transparent') === '1';
     var hexIn = document.getElementById(colorId + 'Hex');
     var preview = document.getElementById(colorId + 'Preview');
-    if (preview) preview.style.background = css;
-    if (hexIn && document.activeElement !== hexIn) {
-      hexIn.value = isGradientColor(css) ? css : (normalizeHex(css) || css);
+    var clearBtn = document.getElementById(colorId + 'Clear');
+    if (preview) {
+      preview.style.background = transparent ? '' : css;
+      preview.classList.toggle('is-transparent', transparent);
     }
+    if (hexIn && document.activeElement !== hexIn) {
+      hexIn.value = transparent ? 'transparent' : (isGradientColor(css) ? css : (normalizeHex(css) || css));
+    }
+    if (clearBtn) clearBtn.hidden = transparent;
   }
 
   function setColorVal(id, v) {
@@ -6974,49 +8136,69 @@
   function bindColorField(colorId, onChange) {
     var colorIn = document.getElementById(colorId);
     if (!colorIn) return;
-    colorIn.addEventListener('input', function () {
-      var n = normalizeHex(colorIn.value) || colorIn.value;
+    function applySolid(n) {
+      colorIn.removeAttribute('data-transparent');
       colorIn.setAttribute('data-bg-value', n);
       var hexIn = document.getElementById(colorId + 'Hex');
       var preview = document.getElementById(colorId + 'Preview');
+      var clearBtn = document.getElementById(colorId + 'Clear');
       if (hexIn) hexIn.value = n;
-      if (preview) preview.style.background = n;
+      if (preview) {
+        preview.style.background = n;
+        preview.classList.remove('is-transparent');
+      }
+      if (clearBtn) clearBtn.hidden = false;
       if (onChange) onChange(n);
+    }
+    function applyTransparent() {
+      setBackgroundColorField(colorId, 'transparent');
+      if (onChange) onChange('transparent');
+    }
+    colorIn.addEventListener('input', function () {
+      var n = normalizeHex(colorIn.value) || colorIn.value;
+      applySolid(n);
     });
     colorIn.addEventListener('change', function () {
       var n = normalizeHex(colorIn.value) || colorIn.value;
-      colorIn.setAttribute('data-bg-value', n);
-      var hexIn = document.getElementById(colorId + 'Hex');
-      var preview = document.getElementById(colorId + 'Preview');
-      if (hexIn) hexIn.value = n;
-      if (preview) preview.style.background = n;
-      if (onChange) onChange(n);
+      applySolid(n);
     });
     var hexIn = document.getElementById(colorId + 'Hex');
     if (hexIn) {
       hexIn.addEventListener('input', function () {
         var raw = hexIn.value.trim();
         var preview = document.getElementById(colorId + 'Preview');
+        if (isTransparentColor(raw)) {
+          applyTransparent();
+          return;
+        }
         if (isGradientColor(raw) || /^rgb/i.test(raw)) {
+          colorIn.removeAttribute('data-transparent');
           colorIn.setAttribute('data-bg-value', raw);
-          if (preview) preview.style.background = raw;
+          if (preview) {
+            preview.style.background = raw;
+            preview.classList.remove('is-transparent');
+          }
           if (onChange) onChange(raw);
           return;
         }
         var n = normalizeHex(raw);
-        if (n) {
-          colorIn.value = n;
-          colorIn.setAttribute('data-bg-value', n);
-          var preview = document.getElementById(colorId + 'Preview');
-          if (preview) preview.style.background = n;
-          if (onChange) onChange(n);
-        }
+        if (n) applySolid(n);
       });
       hexIn.addEventListener('change', function () {
         var raw = hexIn.value.trim();
+        if (isTransparentColor(raw)) {
+          applyTransparent();
+          return;
+        }
         if (isGradientColor(raw) || /^rgb/i.test(raw)) return;
         var n = normalizeHex(raw);
-        hexIn.value = n || colorIn.value;
+        hexIn.value = n || (colorIn.getAttribute('data-transparent') === '1' ? 'transparent' : colorIn.value);
+      });
+    }
+    var clearBtn = document.getElementById(colorId + 'Clear');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', function () {
+        applyTransparent();
       });
     }
     if (colorIn.getAttribute('data-bg-value')) {
@@ -7120,18 +8302,30 @@
     });
   }
 
-  function colorFieldHtml(id, label, value) {
-    var v = value || '#7c3aed';
+  function colorFieldHtml(id, label, value, opts) {
+    opts = opts || {};
+    var allowTransparent = !!opts.allowTransparent;
+    var transparent = allowTransparent && isTransparentColor(value);
+    var v = transparent ? 'transparent' : (value || '#7c3aed');
     var pickerHex = colorToPickerHex(v);
-    var hexValue = isGradientColor(v) ? v : (normalizeHex(v) || pickerHex);
-    return '<div class="ahp-field ahp-color-field">' +
+    var hexValue = transparent ? 'transparent' : (isGradientColor(v) ? v : (normalizeHex(v) || pickerHex));
+    return '<div class="ahp-field ahp-color-field' + (allowTransparent ? ' ahp-color-field-transparentable' : '') + '">' +
       '<label for="' + id + '">' + esc(label) + '</label>' +
       '<div class="ahp-color-control">' +
-      '<span class="ahp-color-preview" id="' + id + 'Preview" style="background:' + esc(v) + '" aria-hidden="true"></span>' +
-      '<input type="color" id="' + id + '" value="' + esc(pickerHex) + '" data-bg-value="' + esc(v) + '" aria-label="' + esc(label) + ' picker">' +
+      '<span class="ahp-color-preview' + (transparent ? ' is-transparent' : '') + '" id="' + id + 'Preview"' +
+      (transparent ? '' : ' style="background:' + esc(v) + '"') + ' aria-hidden="true"></span>' +
+      '<input type="color" id="' + id + '" value="' + esc(pickerHex) + '" data-bg-value="' + esc(v) + '"' +
+      (transparent ? ' data-transparent="1"' : '') + ' aria-label="' + esc(label) + ' picker">' +
       '<input type="text" class="ahp-color-hex" id="' + id + 'Hex" value="' + esc(hexValue) + '" maxlength="128" spellcheck="false" ' +
-      'aria-label="' + esc(label) + ' hex code" placeholder="#000000" autocomplete="off">' +
-      '</div></div>';
+      'aria-label="' + esc(label) + ' hex code" placeholder="' + (allowTransparent ? 'transparent' : '#000000') + '" autocomplete="off">' +
+      (allowTransparent
+        ? '<button type="button" class="ahp-tool-btn ahp-color-clear-btn" id="' + id + 'Clear"' + (transparent ? ' hidden' : '') + ' title="Clear to transparent">None</button>'
+        : '') +
+      '</div>' +
+      (allowTransparent
+        ? '<p class="ahp-tool-hint" style="margin-top:6px">Default is transparent (no fill). Pick a color only when you want a tint.</p>'
+        : '') +
+      '</div>';
   }
 
   function iconPickerHtml(inputId, label, value) {
@@ -7303,18 +8497,30 @@
     }
     cardEditorCardId = card.id;
     card = ensureFaces(card);
-    if (activeFaceIndex > 3) activeFaceIndex = 0;
+    if (activeFaceIndex > card.faces.length - 1) activeFaceIndex = 0;
 
     var face = card.faces[activeFaceIndex] || {};
     var type = card.type || 'link';
     if (type === 'image') {
       ensureImageBlockDefaults(card);
       ensureFaceImageDisplayDefaults(face, card);
+    } else if (normalizeHomeBlockType(type) === 'mixed') {
+      ensureMixedBlockDefaults(card);
+      ensureMixedFaceDefaults(face, card);
+      ensureFaceImageDisplayDefaults(face, card);
+    } else if (normalizeFaceContentType(face, card) === 'mixed') {
+      ensureMixedFaceDefaults(face, card);
+      ensureFaceImageDisplayDefaults(face, card);
     }
     var faceText = readFaceEditorText(card, face);
     var labelVal = faceText.label;
     var subtitleVal = faceText.subtitle;
-    var faceBgColor = face.color || card.color || '#7c3aed';
+    var faceContentTypeEarly = normalizeFaceContentType(face, card);
+    var faceBgColor = faceContentTypeEarly === 'mixed'
+      ? (Object.prototype.hasOwnProperty.call(face, 'color') ? face.color : 'transparent')
+      : (face.color || card.color || '#7c3aed');
+    if (faceContentTypeEarly === 'mixed' && (faceBgColor == null || faceBgColor === '')) faceBgColor = 'transparent';
+    var faceOverlayDarkness = normalizeOverlayDarkness(face.overlayDarkness, 45);
     var iconSizeDefault = face.iconSize != null ? face.iconSize : (card.iconSize != null ? card.iconSize : (type === 'stat' ? 18 : 28));
     var titleSizeDefault = face.titleFontSize != null ? face.titleFontSize : (card.titleFontSize != null ? card.titleFontSize : (type === 'stat' ? 9 : 14));
     var subSizeDefault = face.subFontSize != null ? face.subFontSize : (card.subFontSize != null ? card.subFontSize : (type === 'stat' ? 22 : 10));
@@ -7326,6 +8532,8 @@
     var useGlobalFaceSec = card.faceSec == null || card.faceSec === '';
     var faceSecVal = useGlobalFaceSec ? globalFaceSec : getCardFaceSec(card);
     var faceImageFit = normalizeImageFit(face.imageFit || card.imageFit);
+    // Mixed faces are background photos: legacy logo-style "contain" opens as Cover.
+    if (normalizeFaceContentType(face, card) === 'mixed') faceImageFit = normalizeImageFit(face.imageFit || 'cover');
     var faceImagePosition = normalizeImagePosition(face.imagePosition || card.imagePosition);
     var faceImageScale = normalizeImageScale(face.imageScale != null ? face.imageScale : card.imageScale);
     var faceContentType = normalizeFaceContentType(face, card);
@@ -7372,7 +8580,7 @@
       '<p class="ahp-tool-hint" style="margin-top:6px">Fallback when a face has no URL. App tabs: <code>/home</code>, <code>/devices</code>, <code>/profile</code>, <code>/alerts</code>, <code>/reports</code>.</p></div>' +
       '</div>' +
       '<div class="ahp-style-section ahp-face-editor">' +
-      '<div class="ahp-style-section-title">Face ' + (activeFaceIndex + 1) + ' of 4</div>' +
+      '<div class="ahp-style-section-title">Face ' + (activeFaceIndex + 1) + ' of ' + card.faces.length + '</div>' +
       '<p class="ahp-tool-hint ahp-face-editor-hint">Each face can be Stack, Image, or Mixed independently.</p>' +
       '<div class="ahp-field"><label for="ceFaceType">Face type</label>' +
       '<select id="ceFaceType">' +
@@ -7411,32 +8619,25 @@
           '</select></div>' +
           '</div>' +
           rangeFieldHtml('ceFaceImageScale', 'Image zoom', faceImageScale, 50, 200, '%') +
-          (normalizeFaceContentType(face, card) === 'mixed'
-            ? '<div class="ahp-field"><label for="ceMixedLayout">Mixed layout</label><select id="ceMixedLayout">' +
-              [
-                { value: 'centeredStack', label: 'Centered stack (icon → title → subtitle)' },
-                { value: 'startTile', label: 'Start tile (logo center, title bottom)' },
-                { value: 'imageTop', label: 'imageTop' },
-                { value: 'imageBottom', label: 'imageBottom' },
-                { value: 'imageLeft', label: 'imageLeft' },
-                { value: 'imageRight', label: 'imageRight' },
-                { value: 'imageBackground', label: 'imageBackground' }
-              ].map(function (opt) {
-                var cur = face.mixedLayout || card.mixedLayout || 'centeredStack';
-                return '<option value="' + opt.value + '"' + (cur === opt.value ? ' selected' : '') + '>' + esc(opt.label) + '</option>';
-              }).join('') + '</select></div>'
-            : '') +
-          '<p class="ahp-tool-hint" style="margin-top:6px">Centered stack matches the home mosaic. Use Cover with no title for full-bleed photos.</p></div>'
+          '<p class="ahp-tool-hint" style="margin-top:6px">' + (normalizeFaceContentType(face, card) === 'mixed'
+            ? 'Mixed: this image is the face background; the icon, title and subtitle show above it.'
+            : 'Centered stack matches the home mosaic. Use Cover with no title for full-bleed photos.') + '</p></div>'
         : '') +
       '<div class="ahp-face-text-row">' +
-      '<div class="ahp-field"><label for="ceLabel">' + (normalizeFaceContentType(face, card) === 'image' ? 'Overlay label' : 'Title') + '</label><input id="ceLabel" value="' + esc(labelVal) + '" placeholder="' + (normalizeFaceContentType(face, card) === 'image' ? 'Title on image' : 'Main text') + '"></div>' +
-      (normalizeFaceContentType(face, card) === 'image'
+      '<div class="ahp-field"><label for="ceLabel">' + (normalizeFaceContentType(face, card) === 'image' || normalizeFaceContentType(face, card) === 'mixed' ? 'Overlay label' : 'Title') + '</label><input id="ceLabel" value="' + esc(labelVal) + '" placeholder="' + (normalizeFaceContentType(face, card) === 'image' || normalizeFaceContentType(face, card) === 'mixed' ? 'Title on image' : 'Main text') + '"></div>' +
+      (normalizeFaceContentType(face, card) === 'image' || normalizeFaceContentType(face, card) === 'mixed'
         ? '<div class="ahp-field"><label for="ceSubtitle">Overlay sub label</label><input id="ceSubtitle" value="' + esc(subtitleVal) + '" placeholder="Secondary text on image"></div>'
         : '<div class="ahp-field"><label for="ceSubtitle">Subtitle</label><input id="ceSubtitle" value="' + esc(subtitleVal) + '" placeholder="Secondary text"></div>') +
       '</div>' +
       '<div class="ahp-face-row">' +
-      colorFieldHtml('ceFaceColor', 'Face background color', faceBgColor) +
-      '<div class="ahp-field ahp-check-field"><label for="ceFaceColorAllFaces"><input type="checkbox" id="ceFaceColorAllFaces"' + (card.sameFaceColor === true ? ' checked' : '') + '> Apply this color to all 4 faces</label></div>' +
+      colorFieldHtml('ceFaceColor', 'Face background color', faceBgColor, {
+        allowTransparent: normalizeFaceContentType(face, card) === 'mixed'
+      }) +
+      (normalizeFaceContentType(face, card) === 'mixed'
+        ? rangeFieldHtml('ceFaceOverlayDarkness', 'Overlay darkness', faceOverlayDarkness, 0, 100, '%') +
+          '<p class="ahp-tool-hint" style="margin-top:-6px">0 = clear photo, medium keeps text readable, 100 = dark tint. Works with transparent or a color.</p>'
+        : '') +
+      '<div class="ahp-field ahp-check-field"><label for="ceFaceColorAllFaces"><input type="checkbox" id="ceFaceColorAllFaces"' + (card.sameFaceColor === true ? ' checked' : '') + '> Apply this color to all faces</label></div>' +
       '<button type="button" class="ahp-tool-btn" id="ceApplyColorAllFacesBtn" style="margin-bottom:10px"><i class="fas fa-clone"></i> Set all faces to this color now</button>' +
       colorPairRowHtml(
         'ceFaceTextColor', 'Text color', face.textColor || face.titleTextColor || card.textColor || '#ffffff',
@@ -7455,7 +8656,7 @@
       '</div></div>';
 
     panel.innerHTML = html;
-    if (type === 'image') applyEditorImagePreviewStyles();
+    if (type === 'image' || normalizeFaceContentType(face, card) === 'mixed') applyEditorImagePreviewStyles();
     syncCardTypographyDom(card, panel);
     if (selectedCardId) {
       var liveSlot = el.grid && el.grid.querySelector('[data-card-id="' + selectedCardId + '"]');
@@ -7471,6 +8672,7 @@
 
     bindFacePreviewClicks(panel);
     initFacePreviewSortable(panel);
+    bindFaceCrudButtons(panel);
     bindIconPicker(panel);
     bindFaceImageUpload(panel);
 
@@ -7513,7 +8715,7 @@
         applyCardEditor();
       });
     });
-    var rangeIds = ['ceCardWidth', 'ceCardHeight', 'ceCardRadius', 'ceFaceSec', 'ceStartDelay', 'ceFaceIconSize', 'ceFaceTitleSize', 'ceFaceTitleWeight', 'ceFaceSubSize', 'ceFaceSubWeight', 'ceFaceImageScale'];
+    var rangeIds = ['ceCardWidth', 'ceCardHeight', 'ceCardRadius', 'ceFaceSec', 'ceStartDelay', 'ceFaceIconSize', 'ceFaceTitleSize', 'ceFaceTitleWeight', 'ceFaceSubSize', 'ceFaceSubWeight', 'ceFaceImageScale', 'ceFaceOverlayDarkness'];
     rangeIds.forEach(function (id) {
       var node = document.getElementById(id);
       if (!node) return;
@@ -7521,7 +8723,7 @@
       var updateLabel = function () {
         var unit = (id === 'ceCardWidth' || id === 'ceCardHeight' || id === 'ceFaceTitleWeight' || id === 'ceFaceSubWeight')
           ? ''
-          : (id === 'ceFaceImageScale' ? '%' : (id === 'ceFaceSec' || id === 'ceStartDelay' ? ' sec' : 'px'));
+          : (id === 'ceFaceImageScale' || id === 'ceFaceOverlayDarkness' ? '%' : (id === 'ceFaceSec' || id === 'ceStartDelay' ? ' sec' : 'px'));
         updateRangeUi(node, unit);
         if (id === 'ceCardWidth' || id === 'ceCardHeight') {
           var orient = document.getElementById('ceOrientation');
@@ -7542,13 +8744,12 @@
       node.addEventListener('input', updateLabel);
       node.addEventListener('change', updateLabel);
     });
-    ['ceFaceTitleFont', 'ceFaceSubFont', 'ceOrientation', 'ceFaceShowIcon', 'ceFaceSecGlobal', 'ceMixedLayout'].forEach(function (id) {
+    ['ceFaceTitleFont', 'ceFaceSubFont', 'ceOrientation', 'ceFaceShowIcon', 'ceFaceSecGlobal'].forEach(function (id) {
       var node = document.getElementById(id);
       if (node) node.addEventListener('change', function () {
         if (id === 'ceFaceSecGlobal') syncCardFaceSecUi();
         applyCardEditor();
         if (id === 'ceOrientation' && node.value !== 'custom') syncCardEditor(true);
-        if (id === 'ceMixedLayout') syncCardEditor(true);
       });
     });
     syncCardFaceSecUi();
@@ -7565,7 +8766,7 @@
           var color = getBackgroundColorVal('ceFaceColor') || (card.faces[activeFaceIndex] && card.faces[activeFaceIndex].color) || card.color;
           if (color) applyColorToAllFaces(card, color);
           applyCardEditor();
-          showToast('All 4 faces use the same background color');
+          showToast('All faces use the same background color');
         } else {
           applyCardEditor();
         }
@@ -7610,12 +8811,24 @@
     var typeNode = document.getElementById('ceType');
     if (typeNode) typeNode.addEventListener('change', function () {
       var card = layout.cards.find(function (c) { return c.id === selectedCardId; });
-      if (card && typeNode.value === 'image') ensureImageBlockDefaults(card);
+      if (card) {
+        card.type = normalizeHomeBlockType(typeNode.value);
+        if (card.type === 'image') ensureImageBlockDefaults(card);
+        if (card.type === 'mixed') ensureMixedBlockDefaults(card, { forceFaces: true });
+      }
       applyCardEditor();
       syncCardEditor(true);
     });
     var faceTypeNode = document.getElementById('ceFaceType');
     if (faceTypeNode) faceTypeNode.addEventListener('change', function () {
+      var card = layout.cards.find(function (c) { return c.id === selectedCardId; });
+      if (card) {
+        ensureFaces(card);
+        var face = card.faces[activeFaceIndex];
+        if (face && normalizeHomeBlockType(faceTypeNode.value) === 'mixed') {
+          ensureMixedFaceDefaults(face, card);
+        }
+      }
       applyCardEditor();
       syncCardEditor(true);
     });
@@ -7648,6 +8861,7 @@
     var typeNode = document.getElementById('ceType');
     if (typeNode) card.type = normalizeHomeBlockType(typeNode.value);
     var type = normalizeHomeBlockType(card.type);
+    if (type === 'mixed') ensureMixedBlockDefaults(card);
 
     var rotationEnabledNode = document.getElementById('ceRotationEnabled');
     if (rotationEnabledNode) card.rotationEnabled = !!rotationEnabledNode.checked;
@@ -7710,12 +8924,13 @@
 
     ensureFaces(card);
     var targetFaceIndex = opts.faceIndex != null
-      ? Math.max(0, Math.min(3, parseInt(opts.faceIndex, 10) || 0))
+      ? Math.max(0, Math.min(card.faces.length - 1, parseInt(opts.faceIndex, 10) || 0))
       : activeFaceIndex;
     var face = card.faces[targetFaceIndex];
 
     var faceTypeNode = document.getElementById('ceFaceType');
     if (face && faceTypeNode) face.type = normalizeHomeBlockType(faceTypeNode.value);
+    if (face && normalizeHomeBlockType(face.type) === 'mixed') ensureMixedFaceDefaults(face, card);
     var faceType = face ? normalizeFaceContentType(face, card) : type;
 
     var labelVal = getVal('ceLabel');
@@ -7733,7 +8948,8 @@
         var nextFaceColor = getBackgroundColorVal('ceFaceColor');
         var applyAllFacesColor = !!(document.getElementById('ceFaceColorAllFaces') && document.getElementById('ceFaceColorAllFaces').checked);
         card.sameFaceColor = applyAllFacesColor;
-        if (nextFaceColor) {
+        if (nextFaceColor || nextFaceColor === 'transparent' || isTransparentColor(nextFaceColor)) {
+          nextFaceColor = isTransparentColor(nextFaceColor) ? 'transparent' : nextFaceColor;
           if (applyAllFacesColor) {
             applyColorToAllFaces(card, nextFaceColor);
           } else {
@@ -7741,6 +8957,10 @@
             if (targetFaceIndex === 0) card.color = nextFaceColor;
           }
         }
+      }
+      var overlayDarkNode = document.getElementById('ceFaceOverlayDarkness');
+      if (overlayDarkNode && faceType === 'mixed') {
+        face.overlayDarkness = normalizeOverlayDarkness(overlayDarkNode.value, 45);
       }
 
       var faceTextVal = getColorVal('ceFaceTextColor');
@@ -7826,6 +9046,12 @@
         else delete face.route;
       }
 
+      // Mixed always uses photo-behind-text, even before an image URL is set.
+      if (faceType === 'mixed') {
+        ensureMixedFaceDefaults(face, card);
+        card.mixedLayout = 'imageBackground';
+      }
+
       var faceImageNode = document.getElementById('ceFaceImage');
       if (faceImageNode && (faceType === 'image' || faceType === 'mixed')) {
         var imageVal = faceImageNode.value.trim();
@@ -7840,11 +9066,6 @@
         }
         var posNode = document.getElementById('ceFaceImagePosition');
         if (posNode) face.imagePosition = normalizeImagePosition(posNode.value);
-        var mixedLayoutNode = document.getElementById('ceMixedLayout');
-        if (mixedLayoutNode && faceType === 'mixed') {
-          face.mixedLayout = mixedLayoutNode.value || 'centeredStack';
-          card.mixedLayout = face.mixedLayout;
-        }
         var scaleNode = document.getElementById('ceFaceImageScale');
         if (scaleNode) face.imageScale = normalizeImageScale(scaleNode.value);
         if (activeFaceIndex === 0 || targetFaceIndex === 0) {
@@ -7944,15 +9165,28 @@
       };
     } else if (card.type === 'image') {
       card.faces[activeFaceIndex] = {
+        type: 'image',
         icon: card.icon || 'fa-cube',
         image: activeFaceIndex === 0 ? (card.image || '') : (face.image || '')
       };
+    } else if (normalizeHomeBlockType(card.type) === 'mixed') {
+      card.faces[activeFaceIndex] = ensureMixedFaceDefaults({
+        type: 'mixed',
+        title: label,
+        label: label,
+        subtitle: card.subtitle || 'Tap to configure',
+        icon: card.icon || 'fa-th-large',
+        color: face.color || card.color || '#7c3aed',
+        textColor: face.textColor || card.textColor || '#ffffff',
+        iconColor: face.iconColor || card.iconColor || '#ffffff',
+        image: activeFaceIndex === 0 ? (card.image || face.image || '') : (face.image || '')
+      }, card);
     } else {
       card.faces[activeFaceIndex] = {
         title: label,
         subtitle: card.subtitle || '',
         icon: card.icon || 'fa-cube',
-        image: card.type === 'image' ? (card.image || '') : ''
+        image: ''
       };
     }
     updateCardSlot(selectedCardId);
@@ -8458,6 +9692,8 @@
         var openSlot = e.target.closest('.ahp-card');
         if (openSlot) {
           e.preventDefault();
+          var tapCard = getCardById(openSlot.getAttribute('data-card-id'));
+          if (cardDisablesNavigation(tapCard)) return;
           var faceIndex = face ? parseInt(face.getAttribute('data-face-index'), 10) : currentAnimatedFaceIndex(openSlot);
           openCardFacePage(openSlot.getAttribute('data-card-id'), isNaN(faceIndex) ? currentAnimatedFaceIndex(openSlot) : faceIndex);
         }
@@ -8482,9 +9718,9 @@
       if (facePick) {
         e.preventDefault();
         e.stopPropagation();
-        activeFaceIndex = Math.max(0, Math.min(3, parseInt(facePick.getAttribute('data-face-index'), 10) || 0));
         var faceSlot = facePick.closest('.ahp-card');
         if (faceSlot) selectedCardId = faceSlot.getAttribute('data-card-id');
+        activeFaceIndex = Math.max(0, Math.min(getCardFaceCount(selectedCardId) - 1, parseInt(facePick.getAttribute('data-face-index'), 10) || 0));
         selectActiveFace(activeFaceIndex, { rebuildEditor: true });
         return;
       }
@@ -8576,16 +9812,13 @@
       });
       ensureImageBlockDefaults(block);
     } else if (type === 'mixed') {
-      block.mixedLayout = 'centeredStack';
       block.image = '';
-      block.imageFit = 'contain';
-      block.imagePosition = 'center';
+      block.color = 'transparent';
       block.faces.forEach(function (face) {
-        face.type = 'mixed';
-        face.mixedLayout = 'centeredStack';
-        face.imageFit = 'contain';
-        face.imagePosition = 'center';
+        face.color = 'transparent';
+        face.overlayDarkness = 45;
       });
+      ensureMixedBlockDefaults(block, { forceFaces: true });
     }
     layout.cards.push(block);
     placeCardInFirstFreeSlot(block);
@@ -9321,6 +10554,7 @@
   function rangeUnitFor(id) {
     if (id === 'toolGridColumns' || id === 'toolGridRows' || id === 'ceCardWidth' || id === 'ceCardHeight' || id === 'deCardWidth' || id === 'deCardHeight') return '';
     if (id === 'toolCardFaceSec' || id === 'ceFaceSec') return ' sec';
+    if (id === 'ceFaceImageScale' || id === 'ceFaceOverlayDarkness') return '%';
     return 'px';
   }
 
@@ -9955,6 +11189,7 @@
       });
     });
 
+    startLiveFaceTicker();
     layoutReady = true;
     resetLayoutHistory();
     preloadIotDevices();

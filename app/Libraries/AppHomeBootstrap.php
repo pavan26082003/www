@@ -48,6 +48,11 @@ class AppHomeBootstrap
         $docRoot = rtrim(str_replace('\\', '/', (string) ($_SERVER['DOCUMENT_ROOT'] ?? '')), '/');
         if ($docRoot !== '') {
             $roots[] = $docRoot;
+            // Common prod layout: docroot is /public (or similar), app/system sit beside it.
+            $parent = dirname($docRoot);
+            if ($parent !== '' && $parent !== '.' && $parent !== $docRoot) {
+                $roots[] = $parent;
+            }
         }
         $roots[] = dirname(__DIR__, 2);
 

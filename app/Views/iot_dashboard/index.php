@@ -288,6 +288,82 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
   width:22px;height:22px;stroke:currentColor;fill:none;
   stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;
 }
+
+/* ══ voice assistants button + sheet ════════════════════════════ */
+.iot-header-voice-btn{
+  width:42px;height:42px;border-radius:14px;flex-shrink:0;border:0;padding:0;
+  background:#fff;box-shadow:0 8px 20px rgba(17,24,39,.1);
+  display:flex;align-items:center;justify-content:center;
+  color:#0f766e;cursor:pointer;transition:transform .15s ease, box-shadow .15s ease;
+}
+.iot-header-voice-btn:hover{transform:scale(1.04);box-shadow:0 10px 24px rgba(17,24,39,.14)}
+.iot-header-voice-btn:active{transform:scale(.96)}
+.iot-header-voice-btn svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round}
+.iot-shell.is-dark .iot-header-voice-btn{background:#151b2e;color:#5eead4}
+
+.iot-va-modal{
+  position:fixed;inset:0;z-index:9999;display:none;
+  font-family:var(--iot-font);
+  align-items:flex-end;justify-content:center;padding:0;
+  background:rgba(2,6,16,.68);backdrop-filter:blur(6px);
+}
+@media (min-width:520px){.iot-va-modal{align-items:center;padding:16px}}
+.iot-va-modal.is-open{display:flex}
+.iot-va-sheet{
+  position:relative;width:min(440px,100%);max-height:min(92vh,760px);
+  background:linear-gradient(180deg,#121826,#0b1120);
+  color:#e5edf7;border-radius:26px 26px 0 0;overflow:hidden;
+  display:flex;flex-direction:column;padding:8px 0 0;
+  box-shadow:0 -8px 40px rgba(2,6,16,.5),0 24px 60px rgba(2,6,16,.6);
+  animation:iot-qr-sheet-in .35s cubic-bezier(.22,.9,.28,1);
+}
+@media (min-width:520px){.iot-va-sheet{border-radius:26px}}
+.iot-va-grabber{width:44px;height:5px;border-radius:999px;background:rgba(148,163,184,.4);margin:8px auto 4px}
+.iot-va-body{padding:14px 22px 20px;overflow-y:auto}
+.iot-va-hero-icon{
+  width:88px;height:88px;margin:14px auto 16px;border-radius:24px;
+  display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(circle at 50% 40%,rgba(16,185,129,.22),rgba(13,27,24,.9));
+  border:1px solid rgba(16,185,129,.35);box-shadow:0 0 36px rgba(16,185,129,.22);
+}
+.iot-va-hero-icon svg{width:40px;height:40px}
+.iot-va-title{margin:0;text-align:center;font-size:26px;font-weight:800;color:#f8fafc;letter-spacing:-.02em}
+.iot-va-subtitle{margin:8px auto 0;max-width:340px;text-align:center;font-size:14px;font-weight:500;color:#94a3b8;line-height:1.5}
+.iot-va-list{display:flex;flex-direction:column;gap:12px;margin-top:22px}
+.iot-va-row{
+  display:flex;align-items:center;gap:14px;
+  padding:14px 16px;border-radius:18px;
+  background:rgba(148,163,184,.08);border:1px solid rgba(148,163,184,.14);
+}
+.iot-va-row-icon{width:40px;height:40px;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+.iot-va-row-icon svg{width:38px;height:38px}
+.iot-va-row-text{flex:1;min-width:0}
+.iot-va-row-name{margin:0;font-size:17px;font-weight:800;color:#f8fafc;line-height:1.2}
+.iot-va-row-status{display:inline-flex;align-items:center;gap:7px;margin-top:4px;font-size:13px;font-weight:600;color:#94a3b8}
+.iot-va-row-status::before{content:"";width:8px;height:8px;border-radius:50%;background:#64748b;flex-shrink:0}
+.iot-va-link-btn{
+  flex-shrink:0;display:inline-flex;align-items:center;gap:7px;text-decoration:none;
+  padding:10px 16px;border-radius:12px;cursor:pointer;
+  background:transparent;border:1.5px solid rgba(16,185,129,.55);
+  color:#34d399;font-size:14px;font-weight:700;font-family:inherit;
+  transition:background .15s ease,border-color .15s ease;
+}
+.iot-va-link-btn:hover{background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.8)}
+.iot-va-link-btn:active{transform:scale(.97)}
+.iot-va-link-btn:focus-visible{outline:2px solid #34d399;outline-offset:2px}
+.iot-va-link-btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.iot-va-footer{
+  display:flex;align-items:center;justify-content:center;gap:12px;
+  padding:16px 22px calc(18px + env(safe-area-inset-bottom,0));
+  color:#64748b;font-size:13px;font-weight:700;letter-spacing:.02em;
+}
+.iot-va-footer::before,.iot-va-footer::after{content:"";height:1px;flex:1;max-width:60px;background:rgba(148,163,184,.25)}
+.iot-va-footer strong{color:#cbd5e1;font-weight:800}
+@media (max-width:420px){
+  .iot-va-row{gap:10px;padding:12px}
+  .iot-va-link-btn{padding:9px 12px;font-size:13px}
+  .iot-va-row-name{font-size:15px}
+}
 .iot-qr-modal{
   position:fixed;inset:0;z-index:9999;display:none;
   font-family:var(--iot-font);
@@ -800,6 +876,11 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
                 <p id="iotSummaryText"><?= count($iotDevices) ?> products ready</p>
               </div>
               <div class="iot-header-actions">
+                <button type="button" class="iot-header-voice-btn" id="iotVoiceBtn" aria-label="Voice assistants" aria-haspopup="dialog" title="Voice assistants">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 9v6"/><path d="M9 5v14"/><path d="M13 8v8"/><path d="M17 6v12"/><path d="M21 10v4"/>
+                  </svg>
+                </button>
                 <button type="button" class="iot-header-search-btn" id="iotSearchToggleBtn" aria-label="Search devices" aria-expanded="false" aria-controls="iotDeviceSearchBar" title="Search devices">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <circle cx="11" cy="11" r="7"/>
@@ -923,6 +1004,58 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
         </div>
       </div>
     </div>
+  </div>
+</div>
+
+<div class="iot-va-modal" id="iotVoiceModal" aria-hidden="true">
+  <div class="iot-va-sheet" role="dialog" aria-modal="true" aria-labelledby="iotVoiceTitle">
+    <span class="iot-va-grabber" aria-hidden="true"></span>
+    <div class="iot-va-body">
+      <div class="iot-va-hero-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round">
+          <path d="M5 9v6"/><path d="M9 5v14"/><path d="M13 8v8"/><path d="M17 6v12"/><path d="M21 10v4"/>
+        </svg>
+      </div>
+      <h2 class="iot-va-title" id="iotVoiceTitle">Voice Assistants</h2>
+      <p class="iot-va-subtitle">Connect your EFACTOR account to control your smart devices using voice commands.</p>
+      <div class="iot-va-list">
+        <div class="iot-va-row">
+          <span class="iot-va-row-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="8.6" stroke="#00caff" stroke-width="2"/>
+              <path d="M6.6 18.4a8.6 8.6 0 0 0 10.8 0" stroke="#1ca7ec" stroke-width="2.6" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <div class="iot-va-row-text">
+            <p class="iot-va-row-name">Amazon Alexa</p>
+            <span class="iot-va-row-status">Not linked</span>
+          </div>
+          <a href="#" class="iot-va-link-btn" id="iotAlexaLink" data-iot-integration="alexa" aria-label="Link Amazon Alexa account">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07L11.5 4.5"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07L12.5 19.5"/></svg>
+            Link account
+          </a>
+        </div>
+        <div class="iot-va-row">
+          <span class="iot-va-row-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path fill="#ea4335" d="M12 3.2 4.6 9.6h14.8z"/>
+              <path fill="#fbbc05" d="M5 9.6h7v5.6H5z"/>
+              <path fill="#34a853" d="M5 15.2h7v5.6H5z"/>
+              <path fill="#4285f4" d="M12 9.6h7v11.2h-7z"/>
+            </svg>
+          </span>
+          <div class="iot-va-row-text">
+            <p class="iot-va-row-name">Google Home</p>
+            <span class="iot-va-row-status">Not linked</span>
+          </div>
+          <a href="#" class="iot-va-link-btn" id="iotGoogleHomeLink" data-iot-integration="google-home" aria-label="Link Google Home account">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07L11.5 4.5"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07L12.5 19.5"/></svg>
+            Link account
+          </a>
+        </div>
+      </div>
+    </div>
+    <div class="iot-va-footer">Powered by <strong>EFACTOR&reg;</strong></div>
   </div>
 </div>
 
@@ -1973,6 +2106,28 @@ window.IOT_DASHBOARD_BOOT = {
   qrModal?.addEventListener('click', function (e) {
     if (e.target === qrModal) closeQrModal();
   });
+
+  /* ── voice assistants sheet ──────────────────────────────── */
+  var voiceBtn   = document.getElementById('iotVoiceBtn');
+  var voiceModal = document.getElementById('iotVoiceModal');
+  function openVoiceModal() {
+    if (!voiceModal) return;
+    voiceModal.classList.add('is-open');
+    voiceModal.setAttribute('aria-hidden', 'false');
+  }
+  function closeVoiceModal() {
+    if (!voiceModal) return;
+    voiceModal.classList.remove('is-open');
+    voiceModal.setAttribute('aria-hidden', 'true');
+  }
+  voiceBtn?.addEventListener('click', openVoiceModal);
+  voiceModal?.addEventListener('click', function (e) {
+    if (e.target === voiceModal) closeVoiceModal();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && voiceModal && voiceModal.classList.contains('is-open')) closeVoiceModal();
+  });
+
   function setSearchOpen(open) {
     if (!searchBar || !searchToggle) return;
     searchBar.classList.toggle('is-open', open);

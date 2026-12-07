@@ -52,6 +52,9 @@
     'fa-running': 'devices',
     'fa-money-bill': 'money',
     'fa-calendar': 'clock',
+    'fa-calendar-day': 'clock',
+    'fa-cloud-sun': 'bolt',
+    'fa-cloud': 'bolt',
     'fa-fire': 'bolt',
     'fa-check': 'check',
     'fa-phone': 'phone',
@@ -448,25 +451,48 @@
   /** demo.mp4 = closed solid cube (faces meet at the edge). Keep 0 unless theme overrides. */
   var DEFAULT_CUBE_FACE_GAP = 0;
 
+  /** Cards may have 1..n faces (user add/remove). Devices / defaults stay at 4. */
+  function cardFaceCountOf(card) {
+    return card && Array.isArray(card.faces) && card.faces.length ? card.faces.length : CUBE_FACE_COUNT;
+  }
+
+  /**
+   * Spin geometry count — matches studio:
+   * 1 face → static; 2–4 faces → standard 4-sided cube; 5+ → N-gon prism.
+   */
+  function cardSpinFaceCountOf(card) {
+    var n = cardFaceCountOf(card);
+    if (n <= 1) return 1;
+    if (n <= CUBE_FACE_COUNT) return CUBE_FACE_COUNT;
+    return n;
+  }
+
   function resolveCardRotationDirection(card) {
     var isLtr = card && card.rotationDir === 'ltr';
+    var count = cardSpinFaceCountOf(card);
+    var step = count <= 1 ? 0 : Math.round((360 / count) * 1000) / 1000;
     return {
       rotationDir: isLtr ? 'ltr' : 'rtl',
       rotationDirection: isLtr ? 'left-to-right' : 'right-to-left',
       direction: isLtr ? 'clockwise' : 'counterclockwise',
-      degreesPerFace: isLtr ? 90 : -90
+      degreesPerFace: count <= 1 ? 0 : (isLtr ? step : -step),
+      faceCount: count,
+      rotationEnabled: !(card && (card.rotationEnabled === false || cardFaceCountOf(card) <= 1))
     };
   }
 
-  function buildCardFaceSequence() {
-    return FACE_GEOMETRY.map(function (name, faceIndex) {
-      return {
+  function buildCardFaceSequence(count) {
+    count = count || CUBE_FACE_COUNT;
+    var seq = [];
+    for (var faceIndex = 0; faceIndex < count; faceIndex++) {
+      seq.push({
         faceIndex: faceIndex,
-        geometryFace: name,
+        geometryFace: count === CUBE_FACE_COUNT ? FACE_GEOMETRY[faceIndex] : ('side-' + faceIndex),
         contentBinding: 'faces[' + faceIndex + ']',
-        label: ['Front', 'Right', 'Back', 'Left'][faceIndex] || ('Face ' + (faceIndex + 1))
-      };
-    });
+        label: (count === CUBE_FACE_COUNT ? ['Front', 'Right', 'Back', 'Left'][faceIndex] : '') || ('Face ' + (faceIndex + 1))
+      });
+    }
+    return seq;
   }
   var DEFAULT_HOME_GRID_COLUMNS = 3;
   var GREETING_WAVE = '';
@@ -688,6 +714,30 @@
     }
   }
 
+  /** Live Mixed face helpers — must stay in V2 scope (buildHomeFace uses them). */
+  function formatSchemaLiveTime(date) {
+    date = date || new Date();
+    try {
+      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+    } catch (e) {
+      var h = date.getHours();
+      var m = date.getMinutes();
+      var ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12;
+      if (h === 0) h = 12;
+      return h + ':' + (m < 10 ? '0' : '') + m + ' ' + ampm;
+    }
+  }
+
+  function formatSchemaLiveDate(date) {
+    date = date || new Date();
+    try {
+      return date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+    } catch (e) {
+      return date.toDateString();
+    }
+  }
+
   function resolveHomeGridColumns(theme) {
     theme = theme || {};
     if (theme.gridColumns != null && !isNaN(Number(theme.gridColumns))) {
@@ -877,25 +927,27 @@
       return {
         mode: 'mixed',
         direction: 'column',
-        align: 'center',
-        justify: 'center',
+        align: 'stretch',
+        justify: 'flex-end',
         primaryField: 'title',
         secondaryField: 'subtitle',
         imageField: 'image',
-        primaryRole: 'title',
-        secondaryRole: 'subtitle',
-        iconPosition: 'top',
-        titlePosition: 'center',
-        subtitlePosition: 'center',
-        captionPosition: 'center',
-        labelPosition: 'center',
+        primaryRole: 'overlayTitle',
+        secondaryRole: 'overlaySubtitle',
+        iconPosition: 'bottomLeft',
+        titlePosition: 'bottomLeft',
+        subtitlePosition: 'bottomLeft',
+        captionPosition: 'bottom-left',
+        labelPosition: 'bottomLeft',
+        imagePosition: 'background',
         overflow: 'clip',
-        titleMaxLines: RESPONSIVE_TEXT_OVERFLOW.cardTitle.maxLines,
-        subtitleMaxLines: RESPONSIVE_TEXT_OVERFLOW.cardSubtitle.maxLines,
-        padding: { horizontal: 8, vertical: 8 },
+        // News Mixed faces need multi-line headlines (studio CSS uses 3).
+        titleMaxLines: 3,
+        subtitleMaxLines: 3,
+        padding: { horizontal: 10, vertical: 8 },
         gap: 4,
-        alignText: 'center',
-        style: 'centeredStack'
+        alignText: 'left',
+        style: 'imageBackground'
       };
     }
     if (faceType === 'image') {
@@ -966,19 +1018,19 @@
   }
 
   function resolveCardDurationMs(card, theme, helpers) {
-    return Math.round(resolveCardFaceSec(card, theme, helpers) * CUBE_FACE_COUNT * 1000);
+    return Math.round(resolveCardFaceSec(card, theme, helpers) * cardSpinFaceCountOf(card) * 1000);
   }
 
-  function rotationSegmentMs(durationMs) {
-    return durationMs / CUBE_FACE_COUNT;
+  function rotationSegmentMs(durationMs, count) {
+    return durationMs / (count || CUBE_FACE_COUNT);
   }
 
-  function rotationDwellMs(durationMs) {
-    return Math.round(rotationSegmentMs(durationMs) * CUBE_HOLD_RATIO);
+  function rotationDwellMs(durationMs, count) {
+    return Math.round(rotationSegmentMs(durationMs, count) * CUBE_HOLD_RATIO);
   }
 
-  function rotationTransitionMs(durationMs) {
-    return Math.round(rotationSegmentMs(durationMs) * (1 - CUBE_HOLD_RATIO));
+  function rotationTransitionMs(durationMs, count) {
+    return Math.round(rotationSegmentMs(durationMs, count) * (1 - CUBE_HOLD_RATIO));
   }
 
   var DEFAULT_FACE_TYPOGRAPHY = {
@@ -990,10 +1042,10 @@
       titleMaxLines: 2, subtitleMaxLines: 2, overflow: 'clip'
     },
     mixed: {
-      iconSize: 28, titleFontSize: 14, subtitleFontSize: 10,
+      iconSize: 18, titleFontSize: 14, subtitleFontSize: 10,
       titleFontWeight: 800, subtitleFontWeight: 500,
       titleLineHeight: 1.1, subtitleLineHeight: 1.15,
-      contentGap: 4, iconGap: 4, textAlign: 'center',
+      contentGap: 4, iconGap: 4, textAlign: 'left',
       titleMaxLines: 2, subtitleMaxLines: 2, overflow: 'clip'
     },
     stat: {
@@ -1094,20 +1146,54 @@
     return out;
   }
 
+  function isTransparentFaceColor(val) {
+    var s = String(val == null ? '' : val).trim().toLowerCase();
+    return !s || s === 'transparent' || s === 'none' || s === 'rgba(0,0,0,0)' || s === '#00000000';
+  }
+
   function resolveFaceColors(face, parent, theme) {
     face = face || {};
     parent = parent || {};
     theme = theme || {};
-    return {
-      backgroundColor: face.color || face.bgColor || parent.color || parent.bgColor || '#334155',
+    var faceTypeName = String(face.type || parent.type || '').toLowerCase();
+    var surfaceFallback = theme.surfaceColor || theme.alertBg || theme.phoneBg || '#0b1220';
+    var bg;
+    if (Object.prototype.hasOwnProperty.call(face, 'color') || Object.prototype.hasOwnProperty.call(face, 'bgColor')) {
+      bg = face.color != null && face.color !== '' ? face.color : face.bgColor;
+    } else if (faceTypeName === 'mixed') {
+      bg = surfaceFallback;
+    } else {
+      bg = parent.color || parent.bgColor || '#334155';
+    }
+    // Flutter visual contract rejects bare "transparent" (looks up
+    // designTokens.colors.surface/backgroundColor and shows Schema issue tiles).
+    // Mixed/image faces still show the photo via keepImageVisible + imageBackground;
+    // use a real surface hex (+ token) as the underlay color.
+    var appearance = {
+      backgroundColor: isTransparentFaceColor(bg) ? surfaceFallback : bg,
       titleTextColor: face.titleTextColor || face.textColor || parent.textColor || '#ffffff',
       subtitleTextColor: face.subTextColor || face.textColor || parent.textColor || '#ffffff',
       iconColor: face.iconColor || parent.iconColor || '#ffffff'
     };
+    if (faceTypeName === 'mixed' || isTransparentFaceColor(bg)) {
+      appearance.backgroundColorToken = 'colors.surface';
+      appearance.backgroundColorLight = surfaceFallback;
+      appearance.backgroundColorDark = surfaceFallback;
+    }
+    if (faceTypeName === 'mixed') {
+      var darkness = parseInt(face.overlayDarkness, 10);
+      if (isNaN(darkness)) darkness = 45;
+      darkness = Math.max(0, Math.min(100, darkness));
+      appearance.overlayDarkness = darkness;
+      appearance.overlayOpacity = Math.round((darkness / 100) * 1000) / 1000;
+      appearance.keepImageVisible = true;
+    }
+    return appearance;
   }
 
   function buildCubeGeometryContract(directionMeta, theme) {
     directionMeta = directionMeta || resolveCardRotationDirection(null);
+    var geoCount = directionMeta.faceCount || CUBE_FACE_COUNT;
     var faceGapPx = resolveCubeFaceGap(theme);
     var stepDeg = directionMeta.degreesPerFace != null
       ? directionMeta.degreesPerFace
@@ -1120,7 +1206,7 @@
       direction: directionMeta.direction || 'counterclockwise',
       rotationDir: directionMeta.rotationDir || 'rtl',
       rotationDirection: directionMeta.rotationDirection || 'right-to-left',
-      faceSequence: buildCardFaceSequence(),
+      faceSequence: buildCardFaceSequence(geoCount),
       transformStyle: 'preserve-3d',
       perspective: 'host',
       perspectivePx: 800,
@@ -1132,27 +1218,35 @@
       faceGapPx: faceGapPx,
       depthFormula: faceGapPx > 0 ? 'slotWidth + 2 * faceGapPx' : 'slotWidth',
       sizeFormula: 'slotWidth',
-      halfDepthFormula: faceGapPx > 0 ? 'slotWidth / 2 + faceGapPx' : 'slotWidth / 2',
+      halfDepthFormula: geoCount === CUBE_FACE_COUNT
+        ? (faceGapPx > 0 ? 'slotWidth / 2 + faceGapPx' : 'slotWidth / 2')
+        : (geoCount <= 1 ? '0' : (geoCount === 2 ? '0.5' : 'slotWidth / (2 * tan(PI / ' + geoCount + '))')),
       parentCenteringTransform: 'translateZ(-halfDepth)',
       backfaceVisibility: 'hidden',
       forbiddenInterpretations: ['flatFlipCard', 'edgeFlipSwap', 'carousel', 'horizontalSlider', 'stackedCards', 'opacityFaceSwap'],
-      facePlacement: FACE_GEOMETRY.map(function (name, i) {
+      facePlacement: buildCardFaceSequence(geoCount).map(function (seqItem, i) {
+        var deg = Math.round((i * 360 / geoCount) * 1000) / 1000;
         return {
           faceIndex: i,
-          geometryFace: name,
+          geometryFace: seqItem.geometryFace,
           cssClass: 'face-' + i,
-          baseTransform: 'rotateY(' + (i * 90) + 'deg) translateZ(halfDepth)',
-          rotateYDeg: i * 90,
+          baseTransform: 'rotateY(' + deg + 'deg) translateZ(halfDepth)',
+          rotateYDeg: deg,
           translateZ: 'halfDepth'
         };
       }),
-      note: 'Four-sided closed box (demo clone): halfDepth = slotWidth/2. Faces meet at edges. Parent translateZ(-halfDepth) rotateY. NOT a flat flip / exploded open gap.'
+      note: geoCount === CUBE_FACE_COUNT
+        ? 'Four-sided closed box (demo clone): halfDepth = slotWidth/2. Faces meet at edges. Parent translateZ(-halfDepth) rotateY. NOT a flat flip / exploded open gap.'
+        : (geoCount <= 1
+          ? 'Single face: no rotation, show faces[0].'
+          : geoCount + '-sided closed prism: face i at rotateY(i * 360/' + geoCount + ') translateZ(halfDepth). Parent translateZ(-halfDepth) rotateY.')
     };
   }
 
   function buildCubeAnimationContract(durationMs, phaseOffsetSec, directionMeta) {
     directionMeta = directionMeta || resolveCardRotationDirection(null);
-    var segmentMs = rotationSegmentMs(durationMs);
+    var animCount = directionMeta.faceCount || CUBE_FACE_COUNT;
+    var segmentMs = rotationSegmentMs(durationMs, animCount);
     var stepDeg = directionMeta.degreesPerFace != null
       ? directionMeta.degreesPerFace
       : ((directionMeta.rotationDir || 'rtl') === 'ltr' ? 90 : -90);
@@ -1167,8 +1261,8 @@
       rotationDir: directionMeta.rotationDir || 'rtl',
       rotationDirection: directionMeta.rotationDirection || 'right-to-left',
       degreesPerFace: stepDeg,
-      faceSequence: buildCardFaceSequence(),
-      faceCount: CUBE_FACE_COUNT,
+      faceSequence: buildCardFaceSequence(animCount),
+      faceCount: animCount,
       durationMs: durationMs,
       faceDurationMs: Math.round(segmentMs),
       phaseOffsetSec: phaseFields.phaseOffsetSec,
@@ -1177,8 +1271,8 @@
       phaseOffsetSemantics: phaseFields.phaseOffsetSemantics,
       holdRatio: CUBE_HOLD_RATIO,
       transitionRatio: 1 - CUBE_HOLD_RATIO,
-      holdMs: rotationDwellMs(durationMs),
-      transitionMs: rotationTransitionMs(durationMs),
+      holdMs: rotationDwellMs(durationMs, animCount),
+      transitionMs: rotationTransitionMs(durationMs, animCount),
       curve: 'ease-in-out-cubic',
       faceSwapAtFlipProgress: null,
       stepExpression: stepExpr,
@@ -1192,11 +1286,11 @@
         implementation: 't < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2'
       },
       angleCalculation: {
-        segmentIndex: 'floor(elapsed / segmentSec) % 4',
+        segmentIndex: 'floor(elapsed / segmentSec) % ' + animCount,
         baseAngleDeg: 'segmentIndex * ' + stepDeg,
         rotateProgress: 'max(0, (elapsedInSegment - holdSec) / transitionSec)',
         currentAngleDeg: 'baseAngle + (nextAngle - baseAngle) * ease(rotateProgress)',
-        activeFaceIndex: 'round(currentAngleDeg / degreesPerFace) % 4',
+        activeFaceIndex: 'round(currentAngleDeg / degreesPerFace) % ' + animCount,
         parentTransform: 'translateZ(-halfDepth) rotateY(currentAngleDeg)'
       },
       stagger: { enabled: true, source: 'card-index-hash-offset' },
@@ -1207,9 +1301,10 @@
   function buildCardRotationBlock(card, index, theme, helpers, totalCards) {
     var durationMs = resolveCardDurationMs(card, theme, helpers);
     var cardSpeedSec = durationMs / 1000;
-    var faceDurationMs = Math.round(durationMs / CUBE_FACE_COUNT);
-    var dwellMs = rotationDwellMs(durationMs);
-    var transitionMs = rotationTransitionMs(durationMs);
+    var cardFaceCount = cardSpinFaceCountOf(card);
+    var faceDurationMs = Math.round(durationMs / Math.max(1, cardFaceCount));
+    var dwellMs = rotationDwellMs(durationMs, cardFaceCount);
+    var transitionMs = rotationTransitionMs(durationMs, cardFaceCount);
     var phaseOffsetSec;
     if (card && card.startDelayMs != null && card.startDelayMs !== '' && !isNaN(Number(card.startDelayMs))) {
       phaseOffsetSec = -(Math.max(0, Number(card.startDelayMs)) / 1000);
@@ -1220,8 +1315,12 @@
     }
     var directionMeta = resolveCardRotationDirection(card);
     var phaseFields = buildPhaseOffsetFields(phaseOffsetSec, cardSpeedSec);
-    var rotationEnabled = card && card.rotationEnabled === false ? false : true;
-    return {
+    var rotationEnabled = !(card && (card.rotationEnabled === false || cardFaceCountOf(card) <= 1));
+    var isNewsCard = !!(card && (String(card.id || '') === 'news'
+      || (Array.isArray(card.faces) && card.faces.some(function (f) {
+        return f && String(f.liveSource || '').toLowerCase() === 'news';
+      }))));
+    var out = {
       enabled: rotationEnabled,
       presetId: 'tile-face-rotation',
       model: 'fourFaceBoxRotation',
@@ -1236,13 +1335,13 @@
       rotationDirection: directionMeta.rotationDirection,
       direction: directionMeta.direction,
       degreesPerFace: directionMeta.degreesPerFace,
-      faceSequence: buildCardFaceSequence(),
+      faceSequence: buildCardFaceSequence(cardFaceCount),
       phaseOffset: phaseFields.phaseOffsetNormalized,
       phaseOffsetSec: phaseFields.phaseOffsetSec,
       phaseOffsetMs: phaseFields.phaseOffsetMs,
       phaseOffsetSemantics: phaseFields.phaseOffsetSemantics,
       durationMs: durationMs,
-      faceCount: CUBE_FACE_COUNT,
+      faceCount: cardFaceCount,
       faceDurationMs: faceDurationMs,
       dwellMs: dwellMs,
       transitionMs: transitionMs,
@@ -1253,6 +1352,21 @@
       cssDelayVar: '--ahp-cube-delay',
       cssDelayValueSec: phaseOffsetSec
     };
+    if (isNewsCard) {
+      // Host must advance unique headlines onto the hidden face after each dwell.
+      out.liveNews = {
+        enabled: true,
+        advanceOnFaceChange: true,
+        strategy: 'replace-hidden-face-on-leave',
+        poolStatePath: 'local.newsPool',
+        faceStatePathPrefix: 'local.news.',
+        cursorStatePath: 'local.newsCursor',
+        endpointStatePath: 'local.newsEndpoint',
+        avoidDuplicateAcrossFaces: true,
+        note: 'On face leave: assign next unused item from local.newsPool into local.news[leftFaceIndex]. Prefetch images. Refetch newsEndpoint when pool is empty. Keep 4 physical faces.'
+      };
+    }
+    return out;
   }
 
   function buildUiRenderContract(theme) {
@@ -1788,6 +1902,12 @@
       appearance.titlePosition = 'bottomLeft';
       appearance.subtitlePosition = 'bottomLeft';
       appearance.style = appearance.style || 'startTile';
+    } else if (faceType === 'mixed') {
+      appearance.iconPosition = 'bottomLeft';
+      appearance.titlePosition = 'bottomLeft';
+      appearance.subtitlePosition = 'bottomLeft';
+      appearance.imagePosition = appearance.imagePosition || 'background';
+      appearance.style = 'imageBackground';
     } else {
       appearance.iconPosition = 'top';
       appearance.titlePosition = 'center';
@@ -1822,7 +1942,9 @@
     var iconToken = faToToken(face.icon || card.icon);
     usedIcons[iconToken] = true;
     var appearance = buildFaceAppearance(face, card, type, theme);
-    var faceRoute = String(face.route || (fi === 0 ? card.pageRoute : '') || '').trim();
+    var faceRoute = cardDisablesNavigation(card)
+      ? ''
+      : String(face.route || (fi === 0 ? card.pageRoute : '') || '').trim();
     var out = {
       id: (card.id || 'card') + '-face-' + fi,
       type: type,
@@ -1834,6 +1956,10 @@
       typography: resolveFaceTypography(face, card, type, theme),
       contentLayout: buildFaceContentLayout(type)
     };
+    if (cardDisablesNavigation(card)) {
+      out.disableNavigation = true;
+      out.navigateOnTap = false;
+    }
     if (faceRoute) {
       out.route = faceRoute;
       out.openIn = isGridHomeCard(card, face, fi)
@@ -1865,7 +1991,7 @@
       if (imgSrc) {
         var imageDisplay = resolveFaceImageFitSettings(face, card);
         var overlayTitle = String(face.title || face.label || '').trim();
-        if (overlayTitle && ['new block', 'face 2', 'face 3', 'face 4'].indexOf(overlayTitle.toLowerCase()) >= 0) {
+        if (overlayTitle && (overlayTitle.toLowerCase() === 'new block' || /^face ([2-9]|\d{2,})$/i.test(overlayTitle))) {
           overlayTitle = '';
         }
         var overlaySub = String(face.subtitle || '').trim();
@@ -1933,7 +2059,17 @@
       out.type = 'mixed';
       var mixedImg = face.image || (fi === 0 ? card.image : '') || '';
       var mixedFit = resolveFaceImageFitSettings(face, card);
-      out.mixedLayout = face.mixedLayout || card.mixedLayout || 'startTile';
+      // Mixed = background image + text overlay.
+      out.mixedLayout = 'imageBackground';
+      var mixedDarkness = parseInt(face.overlayDarkness, 10);
+      if (isNaN(mixedDarkness)) mixedDarkness = 45;
+      mixedDarkness = Math.max(0, Math.min(100, mixedDarkness));
+      out.overlayDarkness = mixedDarkness;
+      out.appearance = Object.assign({}, out.appearance || {}, {
+        overlayDarkness: mixedDarkness,
+        overlayOpacity: Math.round((mixedDarkness / 100) * 1000) / 1000,
+        keepImageVisible: true
+      });
       out.title = fi === 0
         ? (face.title || face.label || card.title || card.label || '')
         : (face.title || face.label || '');
@@ -1942,7 +2078,59 @@
       } else if (fi === 0 && card.subtitle) {
         out.subtitle = staticVal(card.subtitle);
       }
-      if (face.value != null && face.value !== '') {
+      var liveSource = String(face.liveSource || '').trim().toLowerCase();
+      if (liveSource === 'time' || liveSource === 'date' || liveSource === 'weather' || liveSource === 'news') {
+        out.liveSource = liveSource;
+        if (liveSource === 'time') {
+          out.title = formatSchemaLiveTime();
+          out.subtitle = staticVal(face.subtitle || 'Local time');
+          out.titleBinding = { '$state': 'local.time', fallback: out.title };
+        } else if (liveSource === 'date') {
+          out.title = formatSchemaLiveDate();
+          out.subtitle = staticVal(face.subtitle || 'Today');
+          out.titleBinding = { '$state': 'local.date', fallback: out.title };
+        } else if (liveSource === 'news') {
+          var newsIndex = face.liveNewsIndex != null ? Number(face.liveNewsIndex) : fi;
+          if (isNaN(newsIndex) || newsIndex < 0) newsIndex = fi;
+          out.liveNewsIndex = newsIndex;
+          out.title = String(face.title || 'News');
+          out.subtitle = staticVal(face.subtitle || 'Live headlines');
+          out.body = String(face.body || face.subtitle || '');
+          out.titleBinding = { '$state': 'local.news.' + newsIndex + '.title', fallback: out.title };
+          out.subtitleBinding = { '$state': 'local.news.' + newsIndex + '.subtitle', fallback: out.subtitle };
+          out.bodyBinding = { '$state': 'local.news.' + newsIndex + '.body', fallback: out.body };
+          out.imageBinding = { '$state': 'local.news.' + newsIndex + '.image', fallback: out.image || face.image || '' };
+          out.contentLayout = Object.assign({}, out.contentLayout || {}, {
+            titleMaxLines: 3,
+            subtitleMaxLines: 3,
+            openDetailOnTap: true
+          });
+          out.appearance = Object.assign({}, out.appearance || {}, {
+            titleMaxLines: 3,
+            subtitleMaxLines: 3
+          });
+          out.value = {
+            '$state': 'local.news.' + newsIndex + '.title',
+            fallback: out.title
+          };
+        } else {
+          out.title = String(face.title || '--°');
+          out.subtitle = staticVal(face.subtitle || 'Weather');
+          out.titleBinding = { '$state': 'local.weather', fallback: out.title };
+          out.subtitleBinding = { '$state': 'local.weatherLabel', fallback: out.subtitle };
+          out.value = {
+            '$state': 'local.weather',
+            fallback: out.title
+          };
+        }
+        if (liveSource === 'time' || liveSource === 'date') {
+          out.value = {
+            '$state': liveSource === 'time' ? 'local.time' : 'local.date',
+            fallback: out.title
+          };
+        }
+      }
+      if (face.value != null && face.value !== '' && !out.value) {
         out.value = bind('dashboard.cards.' + card.id + '.faces.' + fi + '.value', face.value);
       }
       if (mixedImg) {
@@ -2122,19 +2310,9 @@
         color: card.color || DISTINCT_FACE_COLORS[0]
       }];
     }
-    while (card.faces.length < 4) {
-      var padFi = card.faces.length;
-      card.faces.push({
-        title: 'Face ' + (padFi + 1),
-        icon: DISTINCT_FACE_ICONS[padFi] || 'fa-cube',
-        color: card.sameFaceColor === true
-          ? (card.color || DISTINCT_FACE_COLORS[padFi])
-          : (DISTINCT_FACE_COLORS[padFi] || card.color)
-      });
-    }
-    // 2 meaningful faces are valid (Flutter mirrors them). Keep 4 slots for the box renderer;
-    // only pad blanks / clones — never invent a 3rd/4th content state beyond Face N labels.
-    card.faces = card.faces.slice(0, 4);
+    // Faces are user-managed (1..n): publish exactly the faces the card has — no padding to 4.
+    card.faces = card.faces.filter(function (face) { return face != null; });
+    if (!card.faces.length) card.faces = [{ title: card.title || card.label || '', icon: card.icon, color: card.color || DISTINCT_FACE_COLORS[0] }];
     diversifyDuplicateFaces(card);
     /* Inherit card-level color/icon when face doesn't override — face 0 only for color. */
     card.faces.forEach(function (face, fi) {
@@ -2239,8 +2417,37 @@
     return false;
   }
 
+  function cardDisablesNavigation(card) {
+    if (!card) return false;
+    var isNews = String(card.id || '') === 'news'
+      || (Array.isArray(card.faces) && card.faces.some(function (f) {
+        return f && String(f.liveSource || '').toLowerCase() === 'news';
+      }));
+    // News opens an in-app article page; only block true display-only tiles (clock).
+    if (isNews) return false;
+    return !!(card.disableNavigation === true || card.navigateOnTap === false);
+  }
+
   function resolveFaceTapActionId(card, face, fi, actionRegistry) {
     actionRegistry = actionRegistry || {};
+    var isNewsFace = (face && String(face.liveSource || '').toLowerCase() === 'news')
+      || (card && String(card.id || '') === 'news');
+    if (isNewsFace) {
+      // Flutter rejects unknown action types. "open-news-detail" is NOT in
+      // security.allowedActionTypes — publishing it crashes the app with FormatException.
+      // Use only allowed types; if there is no article URL, leave the face untappable.
+      var newsUrl = String((face && (face.newsUrl || face.url || face.route)) || '').trim();
+      if (/^https?:\/\//i.test(newsUrl)) {
+        var newsExtId = 'external-nav-news-' + safeRoutePart(card && card.id, 'news') + '-face-' + fi;
+        if (!actionRegistry[newsExtId]) {
+          actionRegistry[newsExtId] = { type: 'external-navigate', url: newsUrl };
+        }
+        return newsExtId;
+      }
+      return null;
+    }
+    // Display-only widgets (Live Clock): no tap navigation.
+    if (cardDisablesNavigation(card)) return null;
     var route = String((face && face.route) || '').trim();
     if (!route && fi === 0) route = String(card.pageRoute || '').trim();
 
@@ -3757,8 +3964,10 @@
     cards.forEach(function (card, index) {
       var compId = card.id + '-card';
       homeGridChildren.push(compId);
-      var tapAction = cardTapActionId(card);
-      var events = { longPress: { actionId: 'show-card-faces' } };
+      var tapAction = cardDisablesNavigation(card) ? null : cardTapActionId(card);
+      var events = cardDisablesNavigation(card)
+        ? {}
+        : { longPress: { actionId: 'show-card-faces' } };
       // Prefer face-level tap when faces exist so URL / route on the active face wins.
       var facesHaveOwnTap = Array.isArray(card.faces) && card.faces.length > 0;
       if (tapAction && (!facesHaveOwnTap || card.type === 'add')) {
@@ -3768,15 +3977,33 @@
       var faces = (card.faces || []).map(function (face, fi) {
         var builtFace = buildHomeFace(face, card, fi, usedIcons, theme, cfg);
         var tapActionId = resolveFaceTapActionId(card, face, fi, actionRegistry);
-        builtFace.events = { tap: { actionId: tapActionId } };
+        if (tapActionId) {
+          builtFace.events = { tap: { actionId: tapActionId } };
+        } else {
+          builtFace.events = {};
+          delete builtFace.routeId;
+        }
         var faceRouteId = resolveFaceRouteId(card, face, fi);
-        if (faceRouteId) {
+        if (tapActionId && faceRouteId) {
           builtFace.routeId = faceRouteId;
         } else {
           delete builtFace.routeId;
         }
         return builtFace;
       });
+      // 2–3 face cards pad to a 4-sided cube so rotation matches every other home block.
+      if (faces.length > 1 && faces.length < CUBE_FACE_COUNT) {
+        var padI = 0;
+        while (faces.length < CUBE_FACE_COUNT) {
+          var src = faces[padI % Math.max(1, (card.faces || []).length)];
+          var clone = cloneJson(src);
+          clone.id = (card.id || 'card') + '-face-pad-' + faces.length;
+          clone.faceIndex = faces.length;
+          clone.paddedCopy = true;
+          faces.push(clone);
+          padI += 1;
+        }
+      }
 
       var faceSec = resolveCardFaceSec(card, theme, helpers);
       var cardBorderRadius = resolveTileBorderRadius(card, theme);
@@ -3820,18 +4047,33 @@
           minRowHeightDp: homeGridRowHeight,
           sizeFormula: 'slotWidth'
         },
-        appearance: {
-          backgroundColor: card.color || card.bgColor || '#334155',
-          borderRadius: cardBorderRadius,
-          textColor: card.textColor || '#ffffff',
-          iconColor: card.iconColor || '#ffffff',
-          shadowToken: 'shadows.tile',
-          style: 'metroTile',
-          iconPosition: 'center',
-          titlePosition: 'bottomLeft',
-          sameFaceColor: card.sameFaceColor === true,
-          sameFaceTextColor: card.sameFaceTextColor === true
-        },
+        appearance: (function () {
+          var cardBg = card.color || card.bgColor || '#334155';
+          var surfaceBg = theme.surfaceColor || theme.alertBg || theme.phoneBg || '#0b1220';
+          // Flutter rejects transparent card fills (Schema visual contract).
+          if (isTransparentFaceColor(cardBg)) {
+            cardBg = surfaceBg;
+          }
+          var app = {
+            backgroundColor: cardBg,
+            borderRadius: cardBorderRadius,
+            textColor: card.textColor || '#ffffff',
+            iconColor: card.iconColor || '#ffffff',
+            shadowToken: 'shadows.tile',
+            style: blockType === 'mixed' ? 'imageBackground' : 'metroTile',
+            iconPosition: 'center',
+            titlePosition: 'bottomLeft',
+            sameFaceColor: card.sameFaceColor === true,
+            sameFaceTextColor: card.sameFaceTextColor === true
+          };
+          if (blockType === 'mixed' || isTransparentFaceColor(card.color || card.bgColor)) {
+            app.backgroundColorToken = 'colors.surface';
+            app.backgroundColorLight = surfaceBg;
+            app.backgroundColorDark = surfaceBg;
+            app.keepImageVisible = true;
+          }
+          return app;
+        })(),
         timing: {
           faceSec: faceSec,
           cycleDurationMs: resolveCardDurationMs(card, theme, helpers),
@@ -3843,36 +4085,43 @@
         events: events,
         faces: faces
       };
+      if (cardDisablesNavigation(card)) {
+        components[compId].disableNavigation = true;
+        components[compId].navigateOnTap = false;
+      }
 
-      (card.faces || []).forEach(function (face, fi) {
-        var routeId = cardFaceRouteId(card, fi);
-        var headerId = routeId + '-header';
-        var summaryId = routeId + '-summary';
-        components[routeId + '-page'] = {
-          id: routeId + '-page',
-          type: 'scrollPage',
-          layout: { safeArea: true, padding: 16, gap: 12 },
-          parameters: { cardId: card.id || '', faceIndex: fi },
-          children: [headerId, summaryId]
-        };
-        components[headerId] = {
-          id: headerId,
-          type: 'pageHeader',
-          title: face.title || face.label || card.title || card.label || 'Card face',
-          subtitle: face.subtitle || face.value || card.subtitle || (['Front', 'Right', 'Back', 'Left'][fi] || ('Face ' + (fi + 1))),
-          iconToken: faToToken(face.icon || card.icon || 'fa-cube')
-        };
-        components[summaryId] = {
-          id: summaryId,
-          type: 'banner',
-          content: {
+      // Skip detail pages for display-only widgets (clock / news).
+      if (!cardDisablesNavigation(card)) {
+        (card.faces || []).forEach(function (face, fi) {
+          var routeId = cardFaceRouteId(card, fi);
+          var headerId = routeId + '-header';
+          var summaryId = routeId + '-summary';
+          components[routeId + '-page'] = {
+            id: routeId + '-page',
+            type: 'scrollPage',
+            layout: { safeArea: true, padding: 16, gap: 12 },
+            parameters: { cardId: card.id || '', faceIndex: fi },
+            children: [headerId, summaryId]
+          };
+          components[headerId] = {
+            id: headerId,
+            type: 'pageHeader',
             title: face.title || face.label || card.title || card.label || 'Card face',
-            subtitle: 'Generated detail page for ' + (['Front', 'Right', 'Back', 'Left'][fi] || ('Face ' + (fi + 1))),
-            supportingText: face.subtitle || face.value || card.subtitle || ''
-          },
-          appearance: { backgroundColor: face.color || card.color || '#202940' }
-        };
-      });
+            subtitle: face.subtitle || face.value || card.subtitle || (['Front', 'Right', 'Back', 'Left'][fi] || ('Face ' + (fi + 1))),
+            iconToken: faToToken(face.icon || card.icon || 'fa-cube')
+          };
+          components[summaryId] = {
+            id: summaryId,
+            type: 'banner',
+            content: {
+              title: face.title || face.label || card.title || card.label || 'Card face',
+              subtitle: 'Generated detail page for ' + (['Front', 'Right', 'Back', 'Left'][fi] || ('Face ' + (fi + 1))),
+              supportingText: face.subtitle || face.value || card.subtitle || ''
+            },
+            appearance: { backgroundColor: face.color || card.color || '#202940' }
+          };
+        });
+      }
     });
 
     var headerIcon = faToToken(theme.logoIcon || 'fa-crosshairs');
@@ -4264,6 +4513,9 @@
     });
 
     cards.forEach(function (card) {
+      // Display-only tiles (Live Clock) must not publish face routes/pages —
+      // components are also skipped for them, and Flutter rejects orphan pages.
+      if (cardDisablesNavigation(card)) return;
       (card.faces || []).forEach(function (face, fi) {
         var routeId = cardFaceRouteId(card, fi);
         var customPath = String(face.route || '').trim();
@@ -4318,6 +4570,7 @@
     };
 
     cards.forEach(function (card) {
+      if (cardDisablesNavigation(card)) return;
       (card.faces || []).forEach(function (face, fi) {
         var routeId = cardFaceRouteId(card, fi);
         pages[routeId] = {
@@ -4746,6 +4999,8 @@
     phaseOffset: phaseOffset,
     buildLayoutSnapshot: buildLayoutSnapshot,
     formatIndianTimestamp: formatIndianTimestamp,
+    formatSchemaLiveTime: formatSchemaLiveTime,
+    formatSchemaLiveDate: formatSchemaLiveDate,
     buildUiRenderContract: buildUiRenderContract,
     resolveHomeGridColumns: resolveHomeGridColumns,
     resolveHomeGridRows: resolveHomeGridRows,
@@ -5250,7 +5505,8 @@
         requiredProps: ['faces'],
         optionalProps: ['appearance', 'events', 'responsiveLayout', 'presetId', 'layout', 'rotation', 'defaultFaceIndex', 'overflowPolicy', 'contentLayout'],
         propsSchema: {
-          faces: { type: 'array', minItems: 1, maxItems: 4 },
+          // Home tiles: 1..n faces (user can add/remove faces; no upper limit).
+          faces: { type: 'array', minItems: 1 },
           defaultFaceIndex: { type: 'integer', minimum: 0, maximum: 3, default: 0 },
           layout: {
             type: 'object',
@@ -6310,6 +6566,9 @@
     var avatarUrl = v2.getProfileAvatarUrl ? v2.getProfileAvatarUrl(profile, cfg) : '';
     var layoutProfile = layout.profilePage || {};
     var accountAppearance = resolveAccountAppearance(layout, cfg);
+    var now = new Date();
+    var liveTime = v2.formatSchemaLiveTime ? v2.formatSchemaLiveTime(now) : now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+    var liveDate = v2.formatSchemaLiveDate ? v2.formatSchemaLiveDate(now) : now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 
     return {
       global: {
@@ -6326,6 +6585,32 @@
         apiEnvironment: 'production',
         iotApiUrl: cfg.iotApiUrl || resolveDefaultIotApiUrl(cfg),
         apiBase: cfg.apiBase || ''
+      },
+      local: {
+        // Host should refresh these on a timer so Mixed live faces stay current.
+        time: liveTime,
+        date: liveDate,
+        weather: '--°',
+        weatherLabel: 'Weather',
+        weatherCode: null,
+        timezone: 'Asia/Kolkata',
+        // Populated by host from GET newsEndpoint (BBC/Guardian/NYT RSS proxy).
+        // local.news[0..3] = the 4 cube faces currently on screen.
+        // local.newsPool = full unused deck for infinite unique advance on face change.
+        news: [
+          { title: 'Loading news…', subtitle: 'Live headlines', body: '', image: '', url: '' },
+          { title: 'Top stories', subtitle: 'Live headlines', body: '', image: '', url: '' },
+          { title: 'World news', subtitle: 'Live headlines', body: '', image: '', url: '' },
+          { title: 'Latest update', subtitle: 'Live headlines', body: '', image: '', url: '' }
+        ],
+        newsPool: [],
+        newsCursor: 0,
+        newsEndpoint: (cfg.apiBase ? String(cfg.apiBase).replace(/\/$/, '') : '') + '/live-news?limit=24',
+        // Flutter host contract: when a news cube face leaves the front, replace that
+        // hidden face from newsPool (skip titles still on other faces). Refetch endpoint
+        // when the pool is exhausted. Do not remount the cube mid-spin.
+        newsAdvanceOnFaceChange: true,
+        newsAdvanceStrategy: 'replace-hidden-face-on-leave'
       },
       session: {
         authenticated: true,
@@ -6967,13 +7252,14 @@
     var v2 = global.AhpSchemaV2 || {};
     var usedIcons = {};
     var theme = (card && card.theme) || {};
-    var faces = (freshTile && Array.isArray(freshTile.faces) && freshTile.faces.length)
+    var previousFaces = (freshTile && Array.isArray(freshTile.faces) && freshTile.faces.length)
       ? freshTile.faces.slice()
       : [];
-    if (v2.buildHomeFace && Array.isArray(card.faces)) {
-      return card.faces.map(function (face, fi) {
+    var faces;
+    if (v2.buildHomeFace && Array.isArray(card.faces) && card.faces.length) {
+      faces = card.faces.map(function (face, fi) {
         var built = v2.buildHomeFace(face || {}, card, fi, usedIcons, theme, cfg || {});
-        var previous = faces[fi] || {};
+        var previous = previousFaces[fi] || {};
         var imgSrc = (face && face.image) || (fi === 0 ? card.image : '') || '';
         var merged = Object.assign({}, previous, built, {
           type: built.type || previous.type,
@@ -6996,6 +7282,25 @@
         }
         return merged;
       });
+    } else {
+      faces = previousFaces;
+    }
+    // Match studio / V2 build: 2–3 faces pad to a 4-sided cube so rotation matches other blocks.
+    // Prefer already-padded faces from the fresh V2 tile when present.
+    if (previousFaces.length >= 4 && faces.length > 1 && faces.length < 4) {
+      faces = previousFaces.slice(0, 4);
+    } else if (faces.length > 1 && faces.length < 4) {
+      var padI = 0;
+      var sourceLen = faces.length;
+      while (faces.length < 4) {
+        var srcFace = faces[padI % sourceLen];
+        var clone = JSON.parse(JSON.stringify(srcFace || {}));
+        clone.id = (card && card.id ? card.id : 'card') + '-face-pad-' + faces.length;
+        clone.faceIndex = faces.length;
+        clone.paddedCopy = true;
+        faces.push(clone);
+        padI += 1;
+      }
     }
     return faces;
   }
@@ -7145,7 +7450,8 @@
         });
       }
 
-      for (var fi = 0; fi < 4; fi++) {
+      var routeFaceCount = Math.max(1, (card.faces || []).length);
+      for (var fi = 0; fi < routeFaceCount; fi++) {
         ['-page', '-header', '-summary'].forEach(function (suffix) {
           var faceCompId = cardFaceRouteIdFromCard(card, fi) + suffix;
           if (freshComponents[faceCompId]) {
@@ -7836,6 +8142,23 @@
         hideBottomNavigation: false,
         bottomNavigationComponentId: 'main-bottom-navigation',
         chrome: 'appShell'
+      });
+    });
+
+    // Flutter rejects pages whose rootComponentId is missing from components
+    // (e.g. Live Clock face stubs when disableNavigation skipped page components).
+    Object.keys(pages).forEach(function (pageId) {
+      var page = pages[pageId];
+      if (!page || !page.rootComponentId) return;
+      if (components[page.rootComponentId]) return;
+      delete pages[pageId];
+      if (routes[pageId]) delete routes[pageId];
+      Object.keys(actionRegistry).forEach(function (aid) {
+        var act = actionRegistry[aid];
+        var dest = act && act.destination && act.destination.routeId;
+        if (dest === pageId || (act && act.type === 'navigate' && aid === 'open-' + pageId)) {
+          delete actionRegistry[aid];
+        }
       });
     });
 

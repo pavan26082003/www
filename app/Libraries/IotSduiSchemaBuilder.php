@@ -330,6 +330,18 @@ class IotSduiSchemaBuilder
                 )),
                 'addDevice'       => $this->getAddDeviceIconSpec(),
                 'search'          => $this->getSearchIconSpec(),
+                // Brand shortcuts (Alexa / Google Home) — inline multicolor SVG so the
+                // native app renders them directly from svgMarkup, no asset bundle needed.
+                'alexaBrand'      => array(
+                    'id'        => 'alexa-brand',
+                    'type'      => 'svg',
+                    'svgMarkup' => '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" fill="none"><circle cx="12" cy="12" r="8.6" stroke="#00caff" stroke-width="2"/><path d="M6.6 18.4a8.6 8.6 0 0 0 10.8 0" stroke="#1ca7ec" stroke-width="2.6" stroke-linecap="round"/></svg>',
+                ),
+                'googleHomeBrand' => array(
+                    'id'        => 'google-home-brand',
+                    'type'      => 'svg',
+                    'svgMarkup' => '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#ea4335" d="M12 3.2 4.6 9.6h14.8z"/><path fill="#fbbc05" d="M5 9.6h7v5.6H5z"/><path fill="#34a853" d="M5 15.2h7v5.6H5z"/><path fill="#4285f4" d="M12 9.6h7v11.2h-7z"/></svg>',
+                ),
                 'qrcode'          => $this->getQrCodeIconSpec(),
                 'catalog'         => $this->getSduiDeviceIconCatalog(),
                 'deviceTypeMap'   => $this->getSduiDeviceIconMap(),
@@ -353,7 +365,7 @@ class IotSduiSchemaBuilder
                     'getDevices', 'getAllNodesStatus', 'getSchema', 'cardClick', 'powerToggle',
                     'checkDevice', 'addWifiNode', 'refreshDevices', 'removeDevice',
                 ),
-                'components' => array('summaryCard', 'deviceGrid'),
+                'components' => array('integrationShortcuts', 'summaryCard', 'deviceGrid'),
                 'overlays'   => array('qrScannerModal'),
                 'interactions' => array(
                     'addDevice' => $onboarding['interaction'],
@@ -756,6 +768,7 @@ class IotSduiSchemaBuilder
             ),
 
             'components' => array(
+                $this->buildSduiIntegrationShortcutsComponent(),
                 $this->buildSduiSummaryComponent($online, $total),
                 $this->buildSduiDeviceGridComponent($v8Base, $tokenBinding),
             ),
@@ -1827,6 +1840,135 @@ class IotSduiSchemaBuilder
         $parts[] = '</svg>';
 
         return implode('', $parts);
+    }
+
+    /**
+     * Integration shortcuts row (Alexa / Google Home) — additive component rendered
+     * above the summary card. Each item deep-links out via onTap.openUrl.
+     *
+     * The redirect URLs are intentionally left blank here; they are set in one place
+     * (items[].url and items[].onTap.url) once provided, so no app code changes.
+     */
+    private function buildSduiIntegrationShortcutsComponent(): array
+    {
+        return array(
+            'type' => 'integrationShortcuts',
+            'id'   => 'iot-integration-shortcuts',
+            // ── Additive presentation (backward compatible) ───────────────
+            // displayMode tells the native app to render the two items inside
+            // a single header "voice assistant" trigger button that opens a
+            // bottom sheet, instead of the legacy 2-card row. Apps that don't
+            // understand displayMode ignore these keys and render the row as
+            // before. The existing style/layout/itemStyle/items below are
+            // unchanged — the sheet reuses the same items, icons and onTap.
+            'displayMode' => 'voiceAssistantSheet',
+            'trigger' => array(
+                'id'        => 'voice-assistants',
+                'placement' => 'header',
+                'title'     => 'Voice assistants',
+                'ariaLabel' => 'Voice assistants',
+                'icon'      => array(
+                    'id'        => 'voice-assistant',
+                    'type'      => 'svg',
+                    'svgMarkup' => '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round"><path d="M5 9v6"/><path d="M9 5v14"/><path d="M13 8v8"/><path d="M17 6v12"/><path d="M21 10v4"/></svg>',
+                ),
+                'style' => array(
+                    'size'           => 42,
+                    'borderRadius'   => 14,
+                    'color'          => '#0f766e',
+                    'colorDark'      => '#5eead4',
+                    'background'     => '#ffffff',
+                    'backgroundDark' => '#151b2e',
+                ),
+            ),
+            'sheet' => array(
+                'id'       => 'voice-assistants-sheet',
+                'title'    => 'Voice Assistants',
+                'subtitle' => 'Connect your EFACTOR account to control your smart devices using voice commands.',
+                'footer'   => "Powered by EFACTOR\u{00AE}",
+                'heroIcon' => array(
+                    'id'        => 'voice-assistant-hero',
+                    'type'      => 'svg',
+                    'svgMarkup' => '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round"><path d="M5 9v6"/><path d="M9 5v14"/><path d="M13 8v8"/><path d="M17 6v12"/><path d="M21 10v4"/></svg>',
+                ),
+                'itemDefaults' => array(
+                    'statusLabel'  => 'Not linked',
+                    'actionLabel'  => 'Link account',
+                    'actionStyle'  => array(
+                        'variant'      => 'outline',
+                        'color'        => '#34d399',
+                        'borderColor'  => 'rgba(16,185,129,.55)',
+                        'borderRadius' => 12,
+                    ),
+                ),
+                'style' => array(
+                    'background'     => '#121826',
+                    'backgroundDark' => '#121826',
+                    'borderRadius'   => 26,
+                    'titleColor'     => '#f8fafc',
+                    'subtitleColor'  => '#94a3b8',
+                    'footerColor'    => '#64748b',
+                ),
+            ),
+            'style' => array(
+                'marginBottom' => 14,
+                'gap'          => 12,
+            ),
+            'layout' => array('type' => 'grid', 'columns' => 2, 'gap' => 12),
+            'responsiveLayout' => array(
+                'narrow'   => array('layout' => array('type' => 'grid', 'columns' => 2, 'gap' => 10)),
+                'compact'  => array('layout' => array('type' => 'grid', 'columns' => 2, 'gap' => 12)),
+                'medium'   => array('layout' => array('type' => 'grid', 'columns' => 2, 'gap' => 12)),
+                'expanded' => array('layout' => array('type' => 'grid', 'columns' => 2, 'gap' => 14)),
+            ),
+            'itemStyle' => array(
+                'padding'      => array('top' => 13, 'right' => 14, 'bottom' => 13, 'left' => 14),
+                'borderRadius' => 22,
+                'shadow'       => '0 8px 24px rgba(0,0,0,.06)',
+                'gap'          => 10,
+                'iconSize'     => 30,
+                'labelFont'    => array('fontSize' => 15, 'fontWeight' => 800),
+                'chevronColor' => '#9ca3af',
+            ),
+            'items' => array(
+                array(
+                    'id'              => 'alexa',
+                    'label'           => 'Alexa',
+                    'icon'            => 'alexaBrand',
+                    'background'      => '#e8f1fd',
+                    'backgroundDark'  => '#13233b',
+                    'labelColor'      => '#111827',
+                    'labelColorDark'  => '#f8fafc',
+                    'chevron'         => true,
+                    'ariaLabel'       => 'Open Alexa',
+                    // Redirect URL — fill once provided. Empty = no navigation.
+                    'url'             => '',
+                    'onTap'           => array(
+                        'action'   => 'openUrl',
+                        'url'      => '',
+                        'external' => true,
+                    ),
+                ),
+                array(
+                    'id'              => 'google-home',
+                    'label'           => 'Google Home',
+                    'icon'            => 'googleHomeBrand',
+                    'background'      => '#eaf7e8',
+                    'backgroundDark'  => '#13291c',
+                    'labelColor'      => '#111827',
+                    'labelColorDark'  => '#f8fafc',
+                    'chevron'         => true,
+                    'ariaLabel'       => 'Open Google Home',
+                    // Redirect URL — fill once provided. Empty = no navigation.
+                    'url'             => '',
+                    'onTap'           => array(
+                        'action'   => 'openUrl',
+                        'url'      => '',
+                        'external' => true,
+                    ),
+                ),
+            ),
+        );
     }
 
     private function buildSduiSummaryComponent(int $online, int $total): array

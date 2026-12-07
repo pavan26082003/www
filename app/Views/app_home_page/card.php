@@ -38,7 +38,7 @@ $defaultLayoutJson = json_encode($defaultLayout, JSON_UNESCAPED_UNICODE | JSON_H
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-    <link rel="stylesheet" href="<?= base_url('assets/css/app_home_page.css') ?>?v=34">
+    <link rel="stylesheet" href="<?= base_url('assets/css/app_home_page.css') ?>?v=37">
 </head>
 <body class="ahp-body">
 
@@ -316,10 +316,9 @@ $defaultLayoutJson = json_encode($defaultLayout, JSON_UNESCAPED_UNICODE | JSON_H
                         <p class="ahp-tool-hint">Click a block type to add it to the next free grid slot. Drag the grip icon on a card to reorder.</p>
                         <p class="ahp-block-count" id="ahpBlockCount">0 blocks · scrollable</p>
                         <div class="ahp-block-list">
-                            <div class="ahp-block-item" data-type="stat"><i class="fas fa-chart-bar"></i> Stat Block</div>
-                            <div class="ahp-block-item" data-type="link"><i class="fas fa-link"></i> Link Block</div>
+                            <div class="ahp-block-item" data-type="stack"><i class="fas fa-layer-group"></i> Stack Block</div>
                             <div class="ahp-block-item" data-type="image"><i class="fas fa-image"></i> Image Block</div>
-                            <div class="ahp-block-item" data-type="add"><i class="fas fa-plus"></i> Action Block</div>
+                            <div class="ahp-block-item" data-type="mixed"><i class="fas fa-th-large"></i> Mixed Block</div>
                         </div>
                     </div>
 
@@ -432,6 +431,6 @@ window.AHP_CONFIG = {
 };
 </script>
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
-<script src="<?= base_url('assets/js/app_home_page.js') ?>?v=33"></script>
+<script src="<?= base_url('assets/js/app_home_page.js') ?>?v=38"></script>
 </body>
 </html>

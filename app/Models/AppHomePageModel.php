@@ -132,7 +132,7 @@ class AppHomePageModel
                 'bgStyle' => 'dark',
                 'gridGap' => 4,
                 'gridColumns' => 3,
-                'gridRows' => 6,
+                'gridRows' => 7,
                 // ~375dp design width / 3 cols / gap 4 → square 1x1 cells; Flutter still prefers sizeFormula=slotWidth.
                 'gridRowHeight' => 122,
                 'squareTiles' => true,
@@ -1010,7 +1010,10 @@ class AppHomePageModel
             } else {
                 $faces = array();
                 $padFaces = $this->emptyFacesForCard($card);
-                for ($fi = 0; $fi < 4; $fi++) {
+                // Cards keep the faces the user saved (1..n) — no padding / truncation to 4.
+                $savedFaces = array_values($savedFaces);
+                $faceCount = max(1, count($savedFaces));
+                for ($fi = 0; $fi < $faceCount; $fi++) {
                     $sf = (isset($savedFaces[$fi]) && is_array($savedFaces[$fi])) ? $savedFaces[$fi] : array();
                     // Empty slots get distinct placeholders — never blank {} that inherits card title on every side.
                     if ($this->isBlankHomeFace($sf)) {
@@ -1073,7 +1076,8 @@ class AppHomePageModel
         $sameFaceColor = !empty($card['sameFaceColor']);
         $primaryKey = $this->homeFaceContentKey(isset($faces[0]) && is_array($faces[0]) ? $faces[0] : array());
 
-        for ($fi = 1; $fi < 4; $fi++) {
+        $faceTotal = count($faces);
+        for ($fi = 1; $fi < $faceTotal; $fi++) {
             $face = (isset($faces[$fi]) && is_array($faces[$fi])) ? $faces[$fi] : array();
             if ($this->isBlankHomeFace($face) || $this->homeFaceContentKey($face) === $primaryKey) {
                 $faces[$fi] = array(
@@ -1126,6 +1130,35 @@ class AppHomePageModel
                 array('title' => 'Face 2', 'icon' => 'fa-star', 'color' => $faceColor(1)),
                 array('title' => 'Face 3', 'icon' => 'fa-bolt', 'color' => $faceColor(2)),
                 array('title' => 'Face 4', 'icon' => 'fa-heart', 'color' => $faceColor(3)),
+            );
+        }
+
+        if ($type === 'mixed') {
+            $image = trim((string) ($card['image'] ?? ''));
+            $mk = static function (string $title, string $faceIcon, string $color, string $img = '') use ($card): array {
+                $face = array(
+                    'type' => 'mixed',
+                    'mixedLayout' => 'imageBackground',
+                    'title' => $title,
+                    'label' => $title,
+                    'subtitle' => '',
+                    'icon' => $faceIcon,
+                    'color' => $color,
+                    'textColor' => $card['textColor'] ?? '#ffffff',
+                    'iconColor' => $card['iconColor'] ?? '#ffffff',
+                    'imageFit' => 'cover',
+                    'imagePosition' => 'center',
+                );
+                if ($img !== '') {
+                    $face['image'] = $img;
+                }
+                return $face;
+            };
+            return array(
+                $mk($label !== '' ? $label : 'New Mixed', $icon, $faceColor(0), $image),
+                $mk('Face 2', 'fa-star', $faceColor(1)),
+                $mk('Face 3', 'fa-bolt', $faceColor(2)),
+                $mk('Face 4', 'fa-heart', $faceColor(3)),
             );
         }
 
@@ -3063,16 +3096,18 @@ class AppHomePageModel
     private function studioPreviewCardPositions(): array
     {
         return array(
-            'user-modules' => array(1, 1, 1, 2),
-            'grid' => array(2, 1, 1, 1),
-            'appid' => array(3, 1, 1, 1),
-            'recipe' => array(2, 2, 2, 1),
+            // Live Clock: 2 columns × 2 rows (matches studio mock).
+            'user-modules' => array(1, 1, 2, 2),
+            'grid' => array(3, 1, 1, 1),
+            'appid' => array(3, 2, 1, 1),
             'leads' => array(1, 3, 1, 1),
             'id-card' => array(2, 3, 1, 1),
             'hrms' => array(3, 3, 1, 1),
             'efactor-grid' => array(1, 4, 3, 1),
             'wifi' => array(1, 5, 1, 2),
-            'biryani-banner' => array(2, 5, 2, 2),
+            // Live News (replaces Connection / Group Meetings tile).
+            'news' => array(2, 5, 2, 2),
+            'recipe' => array(1, 7, 3, 1),
         );
     }
 

@@ -531,9 +531,318 @@ class AppHomePageController extends Security_Controller
                     ), 200);
                 }
 
+            case 'live-news':
+                if ($this->request->getMethod() !== 'get') {
+                    return $this->jsonResponse(array('success' => false, 'message' => 'Method not allowed'), 405);
+                }
+                try {
+                    return $this->jsonResponse($this->fetchLiveNewsPayload(), 200);
+                } catch (\Throwable $e) {
+                    log_message('error', 'live-news failed: ' . $e->getMessage());
+                    return $this->jsonResponse(array(
+                        'success' => true,
+                        'items' => $this->fallbackLiveNewsItems(),
+                        'source' => 'fallback',
+                        'message' => 'Using fallback headlines',
+                    ), 200);
+                }
+
             default:
                 return $this->jsonResponse(array('success' => false, 'message' => 'Unknown action'), 404);
         }
+    }
+
+    /**
+     * Live Mixed News tile: recent world RSS → unique title + image per face.
+     */
+    private function fetchLiveNewsPayload(): array
+    {
+        // Pull a larger unique pool so every cube face (and later spins) get distinct stories.
+        $limit = max(1, min(24, (int) ($this->request->getGet('limit') ?? 24)));
+        $feeds = array(
+            array('url' => 'https://feeds.bbci.co.uk/news/world/rss.xml', 'source' => 'bbc-world'),
+            array('url' => 'https://feeds.bbci.co.uk/news/rss.xml', 'source' => 'bbc-top'),
+            array('url' => 'https://www.theguardian.com/world/rss', 'source' => 'guardian-world'),
+            array('url' => 'https://rss.nytimes.com/services/xml/rss/nyt/World.xml', 'source' => 'nyt-world'),
+            array('url' => 'https://feeds.bbci.co.uk/news/technology/rss.xml', 'source' => 'bbc-tech'),
+        );
+
+        $merged = array();
+        $seen = array();
+        $usedSource = '';
+        foreach ($feeds as $feed) {
+            $xml = $this->httpGetText($feed['url'], 10);
+            if (!is_string($xml) || $xml === '') {
+                continue;
+            }
+            $parsed = $this->parseNewsRssItems($xml, max($limit * 2, 16), $feed['source']);
+            foreach ($parsed as $row) {
+                $key = strtolower(preg_replace('/\s+/', ' ', (string) ($row['title'] ?? '')));
+                if ($key === '' || isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key] = true;
+                $merged[] = $row;
+            }
+            if ($usedSource === '' && $parsed) {
+                $usedSource = (string) $feed['source'];
+            }
+            // Keep merging across feeds until the pool is full (don't stop at the first feed).
+            if (count($merged) >= $limit) {
+                break;
+            }
+        }
+
+        // Prefer stories from today / yesterday; keep older only if needed to fill faces.
+        $recent = array();
+        $older = array();
+        $cutoff = time() - (48 * 3600);
+        foreach ($merged as $row) {
+            $ts = isset($row['publishedAt']) ? (int) $row['publishedAt'] : 0;
+            if ($ts <= 0 || $ts >= $cutoff) {
+                $recent[] = $row;
+            } else {
+                $older[] = $row;
+            }
+        }
+        $items = array_slice(array_merge($recent, $older), 0, $limit);
+        // Strip internal sort fields before JSON.
+        $items = array_map(function ($row) {
+            unset($row['publishedAt']);
+            return $row;
+        }, $items);
+
+        // Rotate the pool by half-hour so a bare refresh does not always open on the same lead.
+        if (count($items) > 4) {
+            $offset = (int) floor(time() / 1800) % count($items);
+            if ($offset > 0) {
+                $items = array_merge(array_slice($items, $offset), array_slice($items, 0, $offset));
+            }
+        }
+
+        if (!$items) {
+            return array(
+                'success' => true,
+                'items' => $this->fallbackLiveNewsItems($limit),
+                'source' => 'fallback',
+                'fetchedAt' => gmdate('c'),
+            );
+        }
+
+        return array(
+            'success' => true,
+            'items' => array_values($items),
+            'source' => $usedSource !== '' ? $usedSource : 'rss',
+            'fetchedAt' => gmdate('c'),
+        );
+    }
+
+    private function fallbackLiveNewsItems(int $limit = 4): array
+    {
+        $fallback = array(
+            array(
+                'title' => 'World headlines',
+                'subtitle' => 'Live news briefing',
+                'body' => 'Live world headlines will appear here when the news feed is available.',
+                'image' => 'https://images.unsplash.com/photo-1504711434969-e33886168f5c?auto=format&fit=crop&w=900&q=80',
+                'url' => '',
+                'ageLabel' => 'News',
+            ),
+            array(
+                'title' => 'Top stories today',
+                'subtitle' => 'Live news briefing',
+                'body' => 'Top stories from today will appear here when the news feed is available.',
+                'image' => 'https://images.unsplash.com/photo-1495020689067-958852a98b85?auto=format&fit=crop&w=900&q=80',
+                'url' => '',
+                'ageLabel' => 'News',
+            ),
+            array(
+                'title' => 'Global updates',
+                'subtitle' => 'Live news briefing',
+                'body' => 'Global updates will appear here when the news feed is available.',
+                'image' => 'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?auto=format&fit=crop&w=900&q=80',
+                'url' => '',
+                'ageLabel' => 'News',
+            ),
+            array(
+                'title' => 'Latest briefing',
+                'subtitle' => 'Live news briefing',
+                'body' => 'The latest briefing will appear here when the news feed is available.',
+                'image' => 'https://images.unsplash.com/photo-1503694978374-8a2fa6063c06?auto=format&fit=crop&w=900&q=80',
+                'url' => '',
+                'ageLabel' => 'News',
+            ),
+        );
+        return array_slice($fallback, 0, max(1, $limit));
+    }
+
+    private function httpGetText(string $url, int $timeoutSec = 8): string
+    {
+        $timeoutSec = max(3, min(20, $timeoutSec));
+        // Try strict SSL first, then retry without verify (AMPPS/Windows often lacks CA bundle).
+        $attempts = array(true, false);
+        foreach ($attempts as $verifyPeer) {
+            if (function_exists('curl_init')) {
+                $ch = curl_init($url);
+                curl_setopt_array($ch, array(
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_FOLLOWLOCATION => true,
+                    CURLOPT_CONNECTTIMEOUT => $timeoutSec,
+                    CURLOPT_TIMEOUT => $timeoutSec,
+                    CURLOPT_USERAGENT => 'EFactorAppHome/1.0 (+live-news)',
+                    CURLOPT_SSL_VERIFYPEER => $verifyPeer,
+                    CURLOPT_SSL_VERIFYHOST => $verifyPeer ? 2 : 0,
+                    CURLOPT_HTTPHEADER => array('Accept: application/rss+xml, application/xml, text/xml, */*'),
+                ));
+                $body = curl_exec($ch);
+                $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                curl_close($ch);
+                if ($body !== false && $code >= 200 && $code < 300 && trim((string) $body) !== '') {
+                    return (string) $body;
+                }
+                continue;
+            }
+
+            $ctx = stream_context_create(array(
+                'http' => array(
+                    'timeout' => $timeoutSec,
+                    'header' => "User-Agent: EFactorAppHome/1.0 (+live-news)\r\nAccept: application/rss+xml, application/xml, text/xml, */*\r\n",
+                ),
+                'ssl' => array(
+                    'verify_peer' => $verifyPeer,
+                    'verify_peer_name' => $verifyPeer,
+                ),
+            ));
+            $body = @file_get_contents($url, false, $ctx);
+            if (is_string($body) && trim($body) !== '') {
+                return $body;
+            }
+        }
+        return '';
+    }
+
+    private function parseNewsRssItems(string $xml, int $limit = 4, string $sourceLabel = 'News'): array
+    {
+        $prev = libxml_use_internal_errors(true);
+        $feed = simplexml_load_string($xml, 'SimpleXMLElement', LIBXML_NONET);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+        if ($feed === false) {
+            return array();
+        }
+        $channel = $feed->channel ?? $feed;
+        if (!isset($channel->item)) {
+            return array();
+        }
+        $fallbackImages = array(
+            'https://images.unsplash.com/photo-1504711434969-e33886168f5c?auto=format&fit=crop&w=900&q=80',
+            'https://images.unsplash.com/photo-1495020689067-958852a98b85?auto=format&fit=crop&w=900&q=80',
+            'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?auto=format&fit=crop&w=900&q=80',
+            'https://images.unsplash.com/photo-1503694978374-8a2fa6063c06?auto=format&fit=crop&w=900&q=80',
+        );
+        $items = array();
+        $index = 0;
+        foreach ($channel->item as $item) {
+            $entFlags = ENT_QUOTES;
+            if (defined('ENT_HTML5')) {
+                $entFlags = ENT_QUOTES | ENT_HTML5;
+            }
+            $title = trim(html_entity_decode((string) ($item->title ?? ''), $entFlags, 'UTF-8'));
+            if ($title === '') {
+                continue;
+            }
+            $link = trim((string) ($item->link ?? ''));
+            $fullDesc = trim(html_entity_decode(strip_tags((string) ($item->description ?? '')), $entFlags, 'UTF-8'));
+            $fullDesc = preg_replace('/\s+/u', ' ', $fullDesc);
+            $desc = $fullDesc;
+            if (function_exists('mb_substr')) {
+                $desc = mb_substr($fullDesc, 0, 140);
+            } else {
+                $desc = substr($fullDesc, 0, 140);
+            }
+            $image = $this->extractRssItemImage($item);
+            if ($image === '') {
+                $image = $fallbackImages[$index % count($fallbackImages)];
+            } else {
+                // Prefer a larger BBC thumbnail when the feed only ships 240px.
+                $image = preg_replace('#(/ace/standard/)240(/)#i', '${1}800${2}', $image);
+            }
+            $pubRaw = trim((string) ($item->pubDate ?? ''));
+            $publishedAt = $pubRaw !== '' ? (int) strtotime($pubRaw) : 0;
+            $ageLabel = 'Live';
+            if ($publishedAt > 0) {
+                $ageHours = max(0, (int) floor((time() - $publishedAt) / 3600));
+                if ($ageHours < 24) {
+                    $ageLabel = 'Today';
+                } elseif ($ageHours < 48) {
+                    $ageLabel = 'Yesterday';
+                } else {
+                    $ageLabel = $sourceLabel !== '' ? $sourceLabel : 'News';
+                }
+            } elseif ($sourceLabel !== '') {
+                $ageLabel = $sourceLabel;
+            }
+            $items[] = array(
+                'title' => $title,
+                'subtitle' => $desc !== '' ? $desc : $ageLabel,
+                'body' => $fullDesc !== '' ? $fullDesc : ($desc !== '' ? $desc : $title),
+                'image' => $image,
+                'url' => $link,
+                'publishedAt' => $publishedAt,
+                'ageLabel' => $ageLabel,
+            );
+            $index += 1;
+            if (count($items) >= $limit) {
+                break;
+            }
+        }
+        return $items;
+    }
+
+    private function extractRssItemImage(\SimpleXMLElement $item): string
+    {
+        $namespaces = $item->getNamespaces(true);
+        if (isset($namespaces['media'])) {
+            $media = $item->children($namespaces['media']);
+            if (isset($media->thumbnail)) {
+                foreach ($media->thumbnail as $thumb) {
+                    $attrs = $thumb->attributes();
+                    $url = trim((string) ($attrs['url'] ?? ''));
+                    if ($url !== '' && preg_match('#^https?://#i', $url)) {
+                        return $url;
+                    }
+                }
+            }
+            if (isset($media->content)) {
+                foreach ($media->content as $content) {
+                    $attrs = $content->attributes();
+                    $url = trim((string) ($attrs['url'] ?? ''));
+                    $medium = strtolower((string) ($attrs['medium'] ?? ''));
+                    $type = strtolower((string) ($attrs['type'] ?? ''));
+                    if ($url !== '' && preg_match('#^https?://#i', $url)
+                        && ($medium === 'image' || strpos($type, 'image/') === 0 || preg_match('/\.(jpe?g|png|webp|gif)(\?|$)/i', $url))) {
+                        return $url;
+                    }
+                }
+            }
+        }
+        if (isset($item->enclosure)) {
+            $attrs = $item->enclosure->attributes();
+            $url = trim((string) ($attrs['url'] ?? ''));
+            $type = strtolower((string) ($attrs['type'] ?? ''));
+            if ($url !== '' && preg_match('#^https?://#i', $url)
+                && (strpos($type, 'image/') === 0 || preg_match('/\.(jpe?g|png|webp|gif)(\?|$)/i', $url))) {
+                return $url;
+            }
+        }
+        $desc = (string) ($item->description ?? '');
+        if ($desc !== '' && preg_match('/<img[^>]+src=["\']([^"\']+)["\']/i', $desc, $m)) {
+            $url = trim(html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            if ($url !== '' && preg_match('#^https?://#i', $url)) {
+                return $url;
+            }
+        }
+        return '';
     }
 
     private function getLayoutPayload(): array
