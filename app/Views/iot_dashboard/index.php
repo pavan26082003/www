@@ -580,14 +580,17 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
 .iot-device-card:focus-visible{outline:3px solid rgba(132,204,22,.45);outline-offset:2px}
 .iot-device-card.is-selected{outline:3px solid rgba(132,204,22,.55);outline-offset:2px}
 
-/* ONLINE — dark card */
+/* ONLINE — green shade in EVERY theme (light + dark), for all accounts */
 .iot-device-card.is-online{
-  background:#1c1c1e;color:#fff;
-  box-shadow:0 12px 28px rgba(0,0,0,.18);
+  background:linear-gradient(165deg,#1f4d32 0%,#163526 34%,#1c1c1e 72%);color:#fff;
+  box-shadow:0 12px 28px rgba(0,0,0,.32),0 0 0 1px rgba(132,204,22,.28);
+}
+.iot-device-card.is-online::before{
+  background:radial-gradient(circle at 8% 0%,rgba(163,230,53,.32) 0%,transparent 52%);
 }
 .iot-device-card.is-online:hover{
   transform:translateY(-3px);
-  box-shadow:0 16px 34px rgba(0,0,0,.24);
+  box-shadow:0 16px 34px rgba(0,0,0,.38),0 0 0 1px rgba(163,230,53,.42);
 }
 
 /* OFFLINE — light card with clear muted styling */
@@ -1028,11 +1031,11 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
           </span>
           <div class="iot-va-row-text">
             <p class="iot-va-row-name">Amazon Alexa</p>
-            <span class="iot-va-row-status">Not linked</span>
+            <span class="iot-va-row-status" id="iotAlexaStatus">Not linked</span>
           </div>
-          <a href="#" class="iot-va-link-btn" id="iotAlexaLink" data-iot-integration="alexa" aria-label="Link Amazon Alexa account">
+          <a href="#" class="iot-va-link-btn" id="iotAlexaLink" data-alexa-action="link" data-iot-integration="alexa" aria-label="Link Amazon Alexa account">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07L11.5 4.5"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07L12.5 19.5"/></svg>
-            Link account
+            <span id="iotAlexaLinkLabel">Link account</span>
           </a>
         </div>
         <div class="iot-va-row">
@@ -2114,6 +2117,7 @@ window.IOT_DASHBOARD_BOOT = {
     if (!voiceModal) return;
     voiceModal.classList.add('is-open');
     voiceModal.setAttribute('aria-hidden', 'false');
+    loadAlexaStatus();
   }
   function closeVoiceModal() {
     if (!voiceModal) return;
@@ -2127,6 +2131,90 @@ window.IOT_DASHBOARD_BOOT = {
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && voiceModal && voiceModal.classList.contains('is-open')) closeVoiceModal();
   });
+
+  // ── Alexa account linking — server-side OAuth, app opens one URL ──
+  var ALEXA_API_BASE  = 'https://efactor.tech/alexa/api.php';
+  var ALEXA_LINK_BASE = 'https://efactor.tech/alexa/link/';
+  var alexaLinkBtn    = document.getElementById('iotAlexaLink');
+  var alexaStatusEl   = document.getElementById('iotAlexaStatus');
+  var alexaLinkLabel  = document.getElementById('iotAlexaLinkLabel');
+  var alexaLinking    = false;
+  var alexaPopup      = null;
+  var alexaPollTimer  = null;
+
+  function alexaFetch(action, method, body) {
+    var token = getAccessToken();
+    var opts = { method: method || 'GET', headers: { 'Authorization': 'Bearer ' + token, 'X-Requested-With': 'XMLHttpRequest' } };
+    if (method === 'POST') { opts.headers['Content-Type'] = 'application/json'; opts.body = body ? JSON.stringify(body) : '{}'; }
+    return fetch(ALEXA_API_BASE + '?action=' + action, opts)
+      .then(function (r) { return r.json().then(function (d) { d._http = r.status; return d; }); });
+  }
+
+  function setAlexaLinkBusy(busy) {
+    alexaLinking = busy;
+    if (!alexaLinkBtn) return;
+    alexaLinkBtn.setAttribute('aria-busy', busy ? 'true' : 'false');
+    alexaLinkBtn.style.opacity = busy ? '0.6' : '';
+    alexaLinkBtn.style.pointerEvents = busy ? 'none' : '';
+  }
+
+  function updateAlexaUI(state) {
+    var linked = (state === 'LINKED');
+    if (alexaStatusEl) { alexaStatusEl.textContent = linked ? 'Linked' : 'Not linked'; alexaStatusEl.style.color = linked ? '#16a34a' : ''; }
+    if (alexaLinkLabel) { alexaLinkLabel.textContent = linked ? 'Unlink' : 'Link account'; }
+    if (alexaLinkBtn) { alexaLinkBtn.dataset.alexaAction = linked ? 'unlink' : 'link'; alexaLinkBtn.setAttribute('aria-label', linked ? 'Unlink Amazon Alexa account' : 'Link Amazon Alexa account'); }
+  }
+
+  function loadAlexaStatus() {
+    if (!getAccessToken()) return;
+    alexaFetch('alexaLinkStatus', 'GET').then(function (d) {
+      updateAlexaUI(d.state || (d.linked ? 'LINKED' : 'UNLINKED'));
+    }).catch(function () {});
+  }
+
+  function stopAlexaPoll() {
+    if (alexaPollTimer) { clearInterval(alexaPollTimer); alexaPollTimer = null; }
+  }
+
+  function startAlexaPoll() {
+    stopAlexaPoll();
+    alexaPollTimer = setInterval(function () {
+      if (alexaPopup && alexaPopup.closed) { stopAlexaPoll(); setAlexaLinkBusy(false); return; }
+      alexaFetch('alexaLinkStatus', 'GET').then(function (d) {
+        if ((d.state || '') === 'LINKED') {
+          stopAlexaPoll();
+          if (alexaPopup && !alexaPopup.closed) alexaPopup.close();
+          setAlexaLinkBusy(false);
+          updateAlexaUI('LINKED');
+        }
+      }).catch(function () {});
+    }, 4000);
+  }
+
+  function startAlexaLink(e) {
+    if (e) e.preventDefault();
+    if (alexaLinking) return;
+    if (alexaLinkBtn && alexaLinkBtn.dataset.alexaAction === 'unlink') {
+      if (!confirm('Unlink your Amazon Alexa account from EFACTOR?')) return;
+      setAlexaLinkBusy(true);
+      alexaFetch('alexaUnlink', 'POST').then(function (resp) {
+        setAlexaLinkBusy(false);
+        if (resp.success || resp.state === 'UNLINKED' || resp.state === 'NOT_FOUND') { updateAlexaUI('UNLINKED'); }
+        else { alert('Unlink failed: ' + (resp.message || 'Unknown error')); }
+      }).catch(function (err) { setAlexaLinkBusy(false); alert('Unlink failed: ' + ((err && err.message) ? err.message : 'Unknown error')); });
+      return;
+    }
+    var token = getAccessToken();
+    if (!token) { alert('No eFactor access token found. Please reload and try again.'); return; }
+    var linkUrl = ALEXA_LINK_BASE + '?token=' + encodeURIComponent(token);
+    var w = 520, h = 660, left = Math.max(0, Math.round((screen.width - w) / 2)), top = Math.max(0, Math.round((screen.height - h) / 2));
+    alexaPopup = window.open(linkUrl, 'efactor_alexa', 'width=' + w + ',height=' + h + ',left=' + left + ',top=' + top + ',toolbar=0,menubar=0,location=1,resizable=1');
+    if (!alexaPopup) { alert('Popup blocked — please allow popups for efactor.tech to link Alexa.'); return; }
+    setAlexaLinkBusy(true);
+    startAlexaPoll();
+  }
+
+  if (alexaLinkBtn) { alexaLinkBtn.addEventListener('click', startAlexaLink); }
 
   function setSearchOpen(open) {
     if (!searchBar || !searchToggle) return;

@@ -265,7 +265,22 @@ foreach ($displayRows as $displayRow) {
 
     $displayRows = array_values($groupedDisplayRows);
 
+    // Heal stale saved page numbers against current Add Pages sequence_no.
+    foreach ($displayRows as &$displayRow) {
+        $pageNameKey = strtolower(trim((string) ($displayRow['page_name'] ?? '')));
+        if ($pageNameKey !== '' && isset($pageOptionsByName[$pageNameKey])) {
+            $displayRow['page_no'] = $pageOptionsByName[$pageNameKey]['page_no'];
+            $displayRow['page_name'] = $pageOptionsByName[$pageNameKey]['page_name'];
+        }
+        $displayRow['sequence'] = max(1, (int) ($displayRow['page_no'] ?? 1));
+    }
+    unset($displayRow);
+
     usort($displayRows, function ($a, $b) {
+        $pageCompare = ((int) ($a['page_no'] ?? 0)) <=> ((int) ($b['page_no'] ?? 0));
+        if ($pageCompare !== 0) {
+            return $pageCompare;
+        }
         return ((int) ($a['sequence'] ?? 0)) <=> ((int) ($b['sequence'] ?? 0));
     });
 
@@ -328,13 +343,21 @@ foreach ($displayRows as $displayRow) {
             continue;
         }
         $displayRow['parameters'] = $lockedPageMap[$key]['parameters'];
-        $displayRow['page_name'] = $lockedPageMap[$key]['page_name'];
-        if (!empty($lockedPageMap[$key]['page_no'])) {
+        $displayRow['page_name'] = $pageOptionsByName[$key]['page_name']
+            ?? $lockedPageMap[$key]['page_name'];
+        if (isset($pageOptionsByName[$key]['page_no']) && $pageOptionsByName[$key]['page_no'] !== '') {
+            $displayRow['page_no'] = $pageOptionsByName[$key]['page_no'];
+        } elseif (!empty($lockedPageMap[$key]['page_no'])) {
             $displayRow['page_no'] = $lockedPageMap[$key]['page_no'];
         }
+        $displayRow['sequence'] = max(1, (int) ($displayRow['page_no'] ?? 1));
         $displayRow['locked'] = true;
     }
     unset($displayRow);
+
+    usort($displayRows, function ($a, $b) {
+        return ((int) ($a['page_no'] ?? 0)) <=> ((int) ($b['page_no'] ?? 0));
+    });
 
 $viewApisUrl = get_uri('items/viewapis/' . (int) $modal_id . '?modelno=' . rawurlencode((string) $modelno));
 $pagesUrl = get_uri('items/modal_pages/' . (int) $modal_id . '?modelno=' . rawurlencode((string) $modelno));
@@ -1446,7 +1469,9 @@ if (!function_exists('linking_icon')) {
     const pagesAddedList = document.getElementById('pages-added-list');
     const rowViewBaseUrl = <?= json_encode(get_uri('items/view_page_ui/' . (int) $modal_id), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
     const rowSaveUrl = <?= json_encode(get_uri('items/save_page_linking_row'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+    const reorderPageUrl = <?= json_encode(get_uri('items/reorder_saved_pages'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
     const modelNo = <?= json_encode($modelno, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+    const modalId = <?= json_encode((string) $modal_id, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
     const allParameterOptions = <?= json_encode(array_values($params), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
     const lockedPageMap = <?= json_encode($lockedPageMap, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?> || {};
     const addNewRowBtn = document.getElementById('add-new-row');
@@ -1457,6 +1482,7 @@ if (!function_exists('linking_icon')) {
     const removeConfirmTitle = document.getElementById('remove-confirm-title');
     const removeConfirmText = document.getElementById('remove-confirm-text');
     let pendingRemove = null;
+    let pageOrderPersistPromise = null;
 
     function isStatusOperationPage(pageName) {
       const name = String(pageName || '').trim().toLowerCase().replace(/\s+/g, '');
@@ -1591,18 +1617,179 @@ if (!function_exists('linking_icon')) {
       pagesAdded.classList.toggle('is-visible', seen.size > 0);
     }
 
-    function rebuildSequences() {
+    function getLinkedPageNamesInDomOrder() {
+      const linkedOrder = [];
+      const seen = new Set();
+
+      rowList.querySelectorAll('.link-row').forEach(row => {
+        const pageSelect = row.querySelector('.page-name');
+        const pageName = pageSelect ? String(pageSelect.value || '').trim() : '';
+        const key = pageName.toLowerCase();
+        if (!pageName || seen.has(key)) {
+          return;
+        }
+        seen.add(key);
+        linkedOrder.push(pageName);
+      });
+
+      return linkedOrder;
+    }
+
+    function getOrderedPageNamesForSync() {
+      const linkedOrder = getLinkedPageNamesInDomOrder();
+      const seen = new Set(linkedOrder.map(name => name.toLowerCase()));
+      const remainder = pageOptions
+        .slice()
+        .sort((a, b) => Number(a.page_no || 0) - Number(b.page_no || 0))
+        .map(item => String(item.page_name || '').trim())
+        .filter(name => name !== '' && !seen.has(name.toLowerCase()));
+
+      return linkedOrder.concat(remainder);
+    }
+
+    function applyPageOptionNumbers(byName) {
+      const applyOptionNos = select => {
+        if (!select) return;
+        select.querySelectorAll('option').forEach(option => {
+          const name = String(option.value || '').trim();
+          if (!name) return;
+          const match = byName[name.toLowerCase()];
+          if (match) {
+            option.setAttribute('data-page-no', String(match.page_no || ''));
+          }
+        });
+      };
+
+      rowList.querySelectorAll('.page-name').forEach(applyOptionNos);
+      if (template && template.content) {
+        applyOptionNos(template.content.querySelector('.page-name'));
+      }
+    }
+
+    function syncLocalPageOptionsFromOrder(orderedPages) {
+      const byName = {};
+      pageOptions.forEach(option => {
+        const key = String(option.page_name || '').trim().toLowerCase();
+        if (key) {
+          byName[key] = option;
+        }
+      });
+
+      (orderedPages || []).forEach((pageName, index) => {
+        const name = String(pageName || '').trim();
+        const key = name.toLowerCase();
+        if (!key) {
+          return;
+        }
+        const pageNo = String(index + 1);
+        if (byName[key]) {
+          byName[key].page_no = pageNo;
+          byName[key].page_name = name;
+        } else {
+          const created = { page_no: pageNo, page_name: name };
+          pageOptions.push(created);
+          byName[key] = created;
+        }
+      });
+
+      applyPageOptionNumbers(byName);
+      return byName;
+    }
+
+    function rebuildSequences(options = {}) {
+      const forceDense = Boolean(options && options.forceDense);
+      if (forceDense) {
+        syncLocalPageOptionsFromOrder(getOrderedPageNamesForSync());
+      }
+
       rowList.querySelectorAll('.link-row').forEach((row, index) => {
         const sequence = row.querySelector('.sequence');
         const order = row.querySelector('.row-order');
         const pageNo = row.querySelector('.page-no');
-        if (sequence) sequence.value = String(index + 1);
-        if (order) order.textContent = pageNo && pageNo.value ? 'Page ' + pageNo.value : 'Page';
+        const pageSelect = row.querySelector('.page-name');
+        const pageName = pageSelect ? String(pageSelect.value || '').trim() : '';
+        // Drag/reorder always uses visual position. Load/save uses vendor page_no.
+        let nextPageNo = String(index + 1);
+
+        if (!forceDense && pageName) {
+          const matched = pageOptions.find(item => String(item.page_name || '').toLowerCase() === pageName.toLowerCase());
+          if (matched && String(matched.page_no || '').trim() !== '') {
+            nextPageNo = String(matched.page_no);
+          }
+        }
+
+        const selectedOption = pageSelect && pageSelect.selectedIndex >= 0
+          ? pageSelect.options[pageSelect.selectedIndex]
+          : null;
+        if (selectedOption && nextPageNo) {
+          selectedOption.setAttribute('data-page-no', nextPageNo);
+        }
+
+        if (sequence) sequence.value = nextPageNo;
+        if (pageNo) pageNo.value = nextPageNo;
+        if (order) order.textContent = nextPageNo ? 'Page ' + nextPageNo : 'Page';
       });
       updatePagesAddedSummary();
       refreshPageSelectOptions();
       refreshAllParameterPickers();
       updateAddButtonState();
+    }
+
+    async function persistLinkedPageOrder() {
+      const orderedPages = getOrderedPageNamesForSync();
+      if (!orderedPages.length) {
+        return null;
+      }
+
+      syncLocalPageOptionsFromOrder(orderedPages);
+      rebuildSequences({ forceDense: true });
+
+      const body = new URLSearchParams();
+      body.set('modal_id', modalId);
+      body.set('modelno', modelNo);
+      body.set('pages', JSON.stringify(orderedPages));
+
+      const csrfField = getCsrfField();
+      if (csrfField) {
+        body.set(csrfField.name, csrfField.value);
+      }
+
+      const response = await fetch(reorderPageUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-Requested-With': 'XMLHttpRequest'
+        },
+        body: body.toString()
+      });
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error((result && result.message) || 'Unable to save page order.');
+      }
+
+      if (result.csrfName && result.csrfHash) {
+        let field = document.querySelector('#page-linking-form input[name="' + result.csrfName + '"]');
+        if (!field) {
+          field = document.createElement('input');
+          field.type = 'hidden';
+          field.name = result.csrfName;
+          document.getElementById('page-linking-form').appendChild(field);
+        }
+        field.value = result.csrfHash;
+      }
+
+      // Prefer the order we just wrote so labels stay aligned with the drag result.
+      const syncedPages = Array.isArray(result.pages) && result.pages.length
+        ? result.pages
+        : orderedPages;
+      syncLocalPageOptionsFromOrder(syncedPages);
+      rebuildSequences({ forceDense: true });
+
+      await saveCurrentRows({ allowEmpty: true, skipRebuild: true });
+      rowList.querySelectorAll('.link-row').forEach(row => setRowSaved(row));
+      showNotice('Page order saved.', 'success');
+      return result;
     }
 
     function getPageName(pageNo) {
@@ -2312,7 +2499,7 @@ if (!function_exists('linking_icon')) {
       } else {
         rowList.insertBefore(draggedRow, afterElement);
       }
-      rebuildSequences();
+      rebuildSequences({ forceDense: true });
     });
 
     rowList.addEventListener('drop', event => {
@@ -2334,8 +2521,21 @@ if (!function_exists('linking_icon')) {
         draggedRow.classList.remove('is-dragging');
       }
       draggedRow = null;
-      rebuildSequences();
+      rebuildSequences({ forceDense: true });
       updateFooterButton();
+
+      if (pageOrderPersistPromise) {
+        return;
+      }
+
+      pageOrderPersistPromise = persistLinkedPageOrder()
+        .catch(error => {
+          showNotice(error.message || 'Unable to save page order.', 'error');
+        })
+        .finally(() => {
+          pageOrderPersistPromise = null;
+          updateFooterButton();
+        });
     });
 
     function refreshParamSequenceNumbers(list) {
@@ -2390,15 +2590,18 @@ if (!function_exists('linking_icon')) {
       container.appendChild(input);
     }
 
-    function collectUiRows() {
+    function collectUiRows(options = {}) {
       const uiRows = [];
 
-      rebuildSequences();
+      if (!options.skipRebuild) {
+        rebuildSequences(options.forceDense ? { forceDense: true } : {});
+      }
+
       rowList.querySelectorAll('.link-row').forEach((row, rowIndex) => {
         const pageNo = row.querySelector('.page-no').value.trim();
         const pageName = row.querySelector('.page-name').value.trim();
         const parameters = getSelectedParameters(row);
-        const sequence = rowIndex + 1;
+        const sequence = pageNo !== '' ? parseInt(pageNo, 10) || (rowIndex + 1) : (rowIndex + 1);
 
         if (!pageNo || !pageName || !parameters.length) {
           return;
@@ -2420,7 +2623,10 @@ if (!function_exists('linking_icon')) {
     }
 
     async function saveCurrentRows(options = {}) {
-      const uiRows = collectUiRows();
+      const uiRows = collectUiRows({
+        skipRebuild: Boolean(options.skipRebuild),
+        forceDense: Boolean(options.forceDense)
+      });
 
       if (!uiRows.length && !options.allowEmpty) {
         throw new Error('Please complete page name and parameter before saving.');

@@ -312,12 +312,16 @@ if (!$servedFromCache && empty($schema)) {
     }
 
     $ensureError = trim((string) ($schemaEnsureState['error'] ?? ''));
+    $ensureDetail = isset($schemaEnsureState['detail']) && is_array($schemaEnsureState['detail'])
+        ? $schemaEnsureState['detail']
+        : null;
     if (!empty($schemaEnsureState['attempted']) && empty($schemaEnsureState['ok']) && $ensureError !== '') {
-        $reason = 'Auto-generate could not persist a UI schema: ' . $ensureError;
+        $reason = 'Auto-generate could not persist a UI schema: ' . $ensureError
+            . '. Link parameters (page linking) or open Design Studio once so a schema row can be created.';
     } elseif ($knownModels) {
-        $reason = 'No published UI schema for this model_no. Publish it from Design Studio, or link its parameters so it can be generated automatically.';
+        $reason = 'No published UI schema for this model_no. Link parameters or open Design Studio once so it can be generated automatically.';
     } else {
-        $reason = 'model_no is not present in device_ui_schemas. Check the model name spelling used by the app.';
+        $reason = 'model_no is not present in device_ui_schemas. Check the model name spelling used by the app, then link parameters or open Design Studio once.';
     }
 
     // Status stays 200: the shipped app treats a non-200 as a transport failure.
@@ -335,6 +339,8 @@ if (!$servedFromCache && empty($schema)) {
             'attempted' => !empty($schemaEnsureState['attempted']),
             'ok' => !empty($schemaEnsureState['ok']),
             'error' => $ensureError !== '' ? $ensureError : null,
+            'detail' => $ensureDetail,
+            'hint' => 'Warm GET never remaps existing rows. Missing rows are created once via autoPersist; Studio edits auto-save to device_ui_schemas.',
         ],
     ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     exit();

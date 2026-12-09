@@ -1941,12 +1941,33 @@ class IotSduiSchemaBuilder
                     'labelColorDark'  => '#f8fafc',
                     'chevron'         => true,
                     'ariaLabel'       => 'Open Alexa',
-                    // Redirect URL — fill once provided. Empty = no navigation.
                     'url'             => '',
                     'onTap'           => array(
-                        'action'   => 'openUrl',
+                        'action'   => 'alexaAccountLink',
                         'url'      => '',
                         'external' => true,
+                        'linkUrl'  => 'https://efactor.tech/alexa/link/',
+                        'api'      => array(
+                            'base'   => 'https://efactor.tech/alexa/api.php',
+                            'status' => array('method' => 'GET',  'action' => 'alexaLinkStatus'),
+                            'unlink' => array('method' => 'POST', 'action' => 'alexaUnlink'),
+                        ),
+                        'deepLink' => array(
+                            'linked' => 'efactorapp://alexa/linked',
+                            'error'  => 'efactorapp://alexa/error',
+                        ),
+                        'statusBindings' => array(
+                            'linked'   => array('LINKED'),
+                            'unlinked' => array('UNLINKED', 'NOT_FOUND'),
+                        ),
+                        'labels' => array(
+                            'link'      => 'Link account',
+                            'unlink'    => 'Unlink',
+                            'linked'    => 'Linked',
+                            'notLinked' => 'Not linked',
+                            'loading'   => 'Connecting…',
+                            'confirm'   => 'Unlink your Amazon Alexa account from EFACTOR?',
+                        ),
                     ),
                 ),
                 array(

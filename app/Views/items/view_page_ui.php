@@ -5038,6 +5038,59 @@ if (!function_exists('view_ui_icon')) {
 
     /* Editable text fields pair the box with a send action, so they sit in a
        row together and the input gives up the space the button needs. */
+    .param-send-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .param-send-mode-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--ui-muted) 10%, transparent);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ui-muted);
+    }
+
+    .param-send-mode-option {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      user-select: none;
+      color: var(--ui-text);
+    }
+
+    .param-send-mode-option input {
+      margin: 0;
+      accent-color: var(--ui-accent);
+    }
+
+    .param-send-hex-preview {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--ui-muted);
+      word-break: break-all;
+      text-align: center;
+    }
+
+    .param-send-hex-preview-value {
+      color: var(--ui-accent);
+      font-family: Consolas, "Courier New", monospace;
+    }
+
+    .param-send-hex-preview-value.is-invalid {
+      color: #b45309;
+    }
+
     .param-text-input-wrap {
       display: flex;
       align-items: center;
@@ -9961,7 +10014,11 @@ if (!function_exists('view_ui_icon')) {
                         <button type="button" class="param-icon" data-icon-picker-trigger="1" data-icon="<?= esc($paramIcon) ?>" aria-label="Change <?= esc($paramName ?: 'parameter') ?> icon"><?= view_ui_icon($paramIcon) ?></button>
                         <div>
                           <?php if (!$hasRelatedApiComponents || $hasMultipleApiComponents): ?><span class="field-label"><?= esc($displayParamName ?: 'Parameter') ?></span><?php endif; ?>
-                          <span class="field-value<?= $valueNeedsLoading ? ' is-value-loading' : '' ?>"<?php if ($valueNeedsLoading): ?> data-value-loading="1" aria-busy="true"<?php endif; ?>><?php if ($valueNeedsLoading): ?><span class="param-value-loading" aria-label="Loading value"><span class="param-value-loading-dot" aria-hidden="true"></span><span class="param-value-loading-text">Loading…</span></span><?php elseif ($componentType === 'cmd'): ?><span class="param-cmd-console param-component"><span class="param-cmd-prompt" aria-hidden="true">&gt;</span><textarea class="param-text-input param-cmd-input" readonly rows="1" aria-label="<?= esc($paramName ?: 'cmd') ?>"><?= esc($displayParamValue) ?></textarea></span><?php elseif ($isTextInput): ?><span class="param-text-input-wrap param-component"><input type="text" class="param-text-input" value="<?= esc($displayParamValue) ?>" <?= $isReadOnlyProtocol ? 'readonly' : '' ?> aria-label="<?= esc($paramName ?: 'parameter') ?>"><?php if (!$isReadOnlyProtocol): ?><button type="button" class="param-send-btn" aria-label="Send <?= esc($paramName ?: 'parameter') ?>"><?= view_ui_icon('send') ?></button><?php endif; ?></span><?php else: ?><?= $isPower && $displayParamValue === '' ? 'ON' : esc($displayParamValue !== '' ? $displayParamValue : '--') ?><?php endif; ?></span>
+                          <span class="field-value<?= $valueNeedsLoading ? ' is-value-loading' : '' ?>"<?php if ($valueNeedsLoading): ?> data-value-loading="1" aria-busy="true"<?php endif; ?>><?php if ($valueNeedsLoading): ?><span class="param-value-loading" aria-label="Loading value"><span class="param-value-loading-dot" aria-hidden="true"></span><span class="param-value-loading-text">Loading…</span></span><?php elseif ($componentType === 'cmd'): ?><span class="param-cmd-console param-component"><span class="param-cmd-prompt" aria-hidden="true">&gt;</span><textarea class="param-text-input param-cmd-input" readonly rows="1" aria-label="<?= esc($paramName ?: 'cmd') ?>"><?= esc($displayParamValue) ?></textarea></span><?php elseif ($isTextInput): ?><?php
+                              $isSendDataParam = preg_replace('/[^a-z0-9]+/', '', strtolower((string) $paramName)) === 'senddata'
+                                  || preg_replace('/[^a-z0-9]+/', '', strtolower((string) $displayParamName)) === 'senddata';
+                              $showSendModeToggle = !$isReadOnlyProtocol && $isSendDataParam;
+                            ?><?php if ($showSendModeToggle): ?><span class="param-send-field param-component" data-send-input-mode="Hexa"><span class="param-send-mode-wrap" role="radiogroup" aria-label="Send data input mode"><label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="send-mode-<?= esc($paramKey) ?>" value="Hexa" checked> Hexa</label><label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="send-mode-<?= esc($paramKey) ?>" value="Text"> Text</label></span><span class="param-text-input-wrap"><input type="text" class="param-text-input" value="<?= esc($displayParamValue) ?>" aria-label="<?= esc($paramName ?: 'parameter') ?>" placeholder="Enter hex bytes"><button type="button" class="param-send-btn" aria-label="Send <?= esc($paramName ?: 'parameter') ?>"><?= view_ui_icon('send') ?></button></span><span class="param-send-hex-preview">Hex to send: <span class="param-send-hex-preview-value"><?= esc($displayParamValue !== '' ? $displayParamValue : '00') ?></span></span></span><?php else: ?><span class="param-text-input-wrap param-component"><input type="text" class="param-text-input" value="<?= esc($displayParamValue) ?>" <?= $isReadOnlyProtocol ? 'readonly' : '' ?> aria-label="<?= esc($paramName ?: 'parameter') ?>"><?php if (!$isReadOnlyProtocol): ?><button type="button" class="param-send-btn" aria-label="Send <?= esc($paramName ?: 'parameter') ?>"><?= view_ui_icon('send') ?></button><?php endif; ?></span><?php endif; ?><?php else: ?><?= $isPower && $displayParamValue === '' ? 'ON' : esc($displayParamValue !== '' ? $displayParamValue : '--') ?><?php endif; ?></span>
                         </div>
 
                         <?php if ($isPower): ?>
@@ -15623,9 +15680,10 @@ if (!function_exists('view_ui_icon')) {
       };
     }
 
-    function buildSendButtonProps(binding, visible, colors) {
+    function buildSendButtonProps(binding, visible, colors, options) {
       const palette = colors || {};
-      return {
+      const opts = options || {};
+      const props = {
         visible: Boolean(visible),
         icon: 'send',
         size: 32,
@@ -15635,6 +15693,15 @@ if (!function_exists('view_ui_icon')) {
         iconSize: 15,
         action: { type: 'send', binding: binding }
       };
+      if (opts.withInputMode) {
+        props.inputMode = {
+          options: ['Hexa', 'Text'],
+          value: opts.inputMode === 'Text' ? 'Text' : 'Hexa',
+          encodeTextToHex: true,
+          convertOnSend: true
+        };
+      }
+      return props;
     }
 
     function buildDropdownVisualContract(options) {
@@ -17109,7 +17176,23 @@ if (!function_exists('view_ui_icon')) {
       const iconSize = grouped ? 42 : 44;
       const glyphSize = parseInt(currentTheme.iconSize || 22, 10);
       return {
-        layout: { type: 'grid', columns: ['auto', '1fr', 'auto'], alignItems: 'center', gap: 10 },
+        layout: {
+          type: 'grid',
+          columns: ['auto', '1fr', 'auto'],
+          mainAxisAlignment: 'spaceBetween',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          crossAxisAlignment: 'center',
+          gap: 10,
+          width: 'expanded',
+          accessoryAlign: 'end',
+          accessoryPlacement: 'trailing',
+          slots: {
+            icon: { flex: 0, align: 'start' },
+            content: { flex: 1, expand: true, width: 'expanded' },
+            accessory: { flex: 0, align: 'end' }
+          }
+        },
         stackedLayout: { type: 'column', alignItems: 'stretch', gap: 6, overflow: 'visible' },
         minHeight: grouped ? 44 : 60,
         padding: grouped ? { top: 8, right: 4, bottom: 8, left: 4 } : cardPadding,
@@ -17210,6 +17293,11 @@ if (!function_exists('view_ui_icon')) {
         minHeight: parity.minHeight,
         gap: parity.gap,
         alignItems: 'center',
+        mainAxisAlignment: 'spaceBetween',
+        justifyContent: 'space-between',
+        crossAxisAlignment: 'center',
+        accessoryAlign: 'end',
+        accessoryPlacement: 'trailing',
         layout: parity.layout,
         leftAccent: {
           visible: parity.leftAccent.visible,
@@ -17542,7 +17630,23 @@ if (!function_exists('view_ui_icon')) {
         if (renderType === 'cmd') {
           Object.assign(fieldProps, buildCmdTerminalProps());
         } else {
-          fieldProps.sendButton = buildSendButtonProps(binding, !fieldReadOnly, colors);
+          const withInputMode = !fieldReadOnly && isSendDataParamCard(card, meta);
+          const inputMode = (override && (override.inputMode === 'Text' || override.inputMode === 'text')) ? 'Text' : 'Hexa';
+          if (withInputMode) {
+            fieldProps.inputMode = {
+              options: ['Hexa', 'Text'],
+              value: inputMode,
+              encodeTextToHex: true,
+              convertOnSend: true
+            };
+            fieldProps.hintText = inputMode === 'Text'
+              ? 'Enter text (converted to hex on send)'
+              : 'Enter hex bytes';
+          }
+          fieldProps.sendButton = buildSendButtonProps(binding, !fieldReadOnly, colors, {
+            withInputMode: withInputMode,
+            inputMode: inputMode
+          });
         }
         return {
           events: fieldEvents,
@@ -17986,19 +18090,35 @@ if (!function_exists('view_ui_icon')) {
         const textColors = getEffectiveComponentColors(override);
         const textVisual = buildTextFieldVisualContract({ colors: textColors });
         const textEditable = textFieldIsEditable(meta);
+        const withInputMode = textEditable && isSendDataParamCard(card, meta);
+        const inputMode = (override && (override.inputMode === 'Text' || override.inputMode === 'text')) ? 'Text' : 'Hexa';
+        const textProps = Object.assign({
+          hintText: withInputMode
+            ? (inputMode === 'Text' ? 'Enter text (converted to hex on send)' : 'Enter hex bytes')
+            : (meta.default || ''),
+          maxLines: 1,
+          // Read still shows input+value; Ready/Write also show send.
+          readOnly: !textEditable,
+          enabled: true,
+          interactive: textEditable,
+          sendButton: buildSendButtonProps(binding, textEditable, textColors, {
+            withInputMode: withInputMode,
+            inputMode: inputMode
+          })
+        }, textVisual);
+        if (withInputMode) {
+          textProps.inputMode = {
+            options: ['Hexa', 'Text'],
+            value: inputMode,
+            encodeTextToHex: true,
+            convertOnSend: true
+          };
+        }
         return Object.assign(base, {
           flutterWidget: 'TextField',
           initialValue: initialValue,
           displayValue: initialValue,
-          props: Object.assign({
-            hintText: meta.default || '',
-            maxLines: 1,
-            // Read still shows input+value; Ready/Write also show send.
-            readOnly: !textEditable,
-            enabled: true,
-            interactive: textEditable,
-            sendButton: buildSendButtonProps(binding, textEditable, textColors)
-          }, textVisual),
+          props: textProps,
           events: textEditable ? buildControlInteractionEvents(resolvedType, binding, interactionOptions) : []
         });
       }
@@ -18764,9 +18884,10 @@ if (!function_exists('view_ui_icon')) {
             ? groupCard.querySelectorAll(':scope > .param-component-stack > .param-card').length
             : 1;
           const hasSendButton = Boolean(controlRecord.component && controlRecord.component.props && controlRecord.component.props.sendButton && controlRecord.component.props.sendButton.visible !== false && catalogComponentType !== 'cmd' && schemaComponentType === 'textField' && writable);
+          const hasInputMode = Boolean(hasSendButton && controlRecord.component && controlRecord.component.props && controlRecord.component.props.inputMode);
           controlRecord.groupParameter = card.dataset.paramName || controlRecord.parameterName || '';
           controlRecord.uiCount = groupUiCount;
-          controlRecord.relatedUiCount = groupUiCount + (hasSendButton ? 1 : 0);
+          controlRecord.relatedUiCount = groupUiCount + (hasSendButton ? 1 : 0) + (hasInputMode ? 1 : 0);
           // Hide "1 Control" / "1 UI" badge on single-control groups (match web preview).
           controlRecord.showGroupCount = groupUiCount > 1;
           if (controlRecord.component && typeof controlRecord.component === 'object') {
@@ -18777,7 +18898,9 @@ if (!function_exists('view_ui_icon')) {
             controlRecord.component.props.hideGroupCount = groupUiCount <= 1;
           }
           if (hasSendButton) {
-            controlRecord.uiParts = ['textField', 'sendButton'];
+            controlRecord.uiParts = hasInputMode
+              ? ['inputMode', 'textField', 'sendButton']
+              : ['textField', 'sendButton'];
           }
 
           applyGetStatusResponseContract(controlRecord, meta);
@@ -20950,7 +21073,7 @@ if (!function_exists('view_ui_icon')) {
       // .param-text-input-wrap (or the cmd console), which is cleared below.
       const existingInput = valueEl ? valueEl.querySelector('input.param-text-input, textarea.param-text-input') : null;
       const preservedValue = existingInput ? existingInput.value : null;
-      card.querySelectorAll('.toggle-visual, .action-dot, .power-button-ui, .param-meta, .range-visual, .needle-gauge-visual, .power-gauge-visual, .segmented-visual, .direction-mode-btn, .param-dropdown, .param-text-input-wrap, .param-cmd-console, .registered-visual, .linear-gauge-visual, .elevated-action-btn').forEach(function(node) {
+      card.querySelectorAll('.toggle-visual, .action-dot, .power-button-ui, .param-meta, .range-visual, .needle-gauge-visual, .power-gauge-visual, .segmented-visual, .direction-mode-btn, .param-dropdown, .param-text-input-wrap, .param-send-field, .param-cmd-console, .registered-visual, .linear-gauge-visual, .elevated-action-btn').forEach(function(node) {
         node.remove();
       });
       if (valueEl && preservedValue !== null) {
@@ -21419,37 +21542,181 @@ if (!function_exists('view_ui_icon')) {
       return wrap;
     }
 
+    function isSendDataParamCard(card, meta) {
+      const names = [
+        card && card.dataset ? card.dataset.paramName : '',
+        card && card.dataset ? card.dataset.componentLabel : '',
+        meta && meta.default_name,
+        meta && meta.field_name,
+        meta && meta.name
+      ];
+      return names.some(function(name) {
+        return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '') === 'senddata';
+      });
+    }
+
+    function textToHexPayload(text) {
+      const encoder = (typeof TextEncoder !== 'undefined') ? new TextEncoder() : null;
+      let hex = '';
+      if (encoder) {
+        const bytes = encoder.encode(String(text));
+        for (let i = 0; i < bytes.length; i++) {
+          hex += bytes[i].toString(16).padStart(2, '0');
+        }
+      } else {
+        const value = String(text);
+        for (let i = 0; i < value.length; i++) {
+          hex += value.charCodeAt(i).toString(16).padStart(2, '0');
+        }
+      }
+      return hex.toUpperCase() || '00';
+    }
+
+    function normalizeHexPayload(raw) {
+      let hex = String(raw || '')
+        .trim()
+        .replace(/^0x/i, '')
+        .replace(/[\s:_-]+/g, '')
+        .toUpperCase();
+      if (!hex) {
+        return { ok: false, hex: '00', error: 'Enter a hex value first.' };
+      }
+      if (!/^[0-9A-F]+$/.test(hex)) {
+        return { ok: false, hex: '00', error: 'Hex mode only accepts 0-9 and A-F.' };
+      }
+      if (hex.length % 2 === 1) {
+        hex = '0' + hex;
+      }
+      return { ok: true, hex: hex, error: '' };
+    }
+
+    function resolveSendDataHexFromMode(rawValue, mode) {
+      const userValue = String(rawValue || '').trim();
+      const normalizedMode = String(mode || 'Hexa').toLowerCase();
+      if (!userValue) {
+        return { ok: false, mode: normalizedMode, userValue: userValue, hex: '00', error: 'Enter a value before sending.' };
+      }
+      if (normalizedMode === 'text') {
+        return { ok: true, mode: 'text', userValue: userValue, hex: textToHexPayload(userValue), error: '' };
+      }
+      const normalized = normalizeHexPayload(userValue);
+      return {
+        ok: normalized.ok,
+        mode: 'hexa',
+        userValue: userValue,
+        hex: normalized.hex,
+        error: normalized.error
+      };
+    }
+
     function applyTextFieldComponent(card, override, meta) {
       const valueEl = card.querySelector('.field-value');
       if (!valueEl) return;
       if (!valueEl.dataset.defaultValue) valueEl.dataset.defaultValue = valueEl.textContent;
       const current = override.value || valueEl.dataset.defaultValue || valueEl.textContent || '';
-      const editable = textFieldIsEditable(meta || getEffectiveParamMeta(card));
+      const effectiveMeta = meta || getEffectiveParamMeta(card);
+      const editable = textFieldIsEditable(effectiveMeta);
       const label = escapeHtml(card.dataset.paramName || 'parameter');
+      const modeKey = 'send-mode-' + String(card.dataset.paramKey || label).replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const showSendModeToggle = editable && isSendDataParamCard(card, effectiveMeta);
+      const selectedMode = (override.inputMode === 'Text' || override.inputMode === 'text') ? 'Text' : 'Hexa';
       // Only an editable field gets a send action; a read-only one has nothing
       // to submit, so the button would be a dead control.
-      valueEl.innerHTML = '<span class="param-text-input-wrap param-component">'
-        + '<input type="text" class="param-text-input" value="' + escapeHtml(current) + '"'
-        + (editable ? '' : ' readonly')
-        + ' aria-label="' + label + '">'
-        + (editable ? '<button type="button" class="param-send-btn" aria-label="Send ' + label + '">' + iconSvg('send') + '</button>' : '')
-        + '</span>';
-      const input = valueEl.querySelector('input');
-      if (!input || !editable) return;
+      if (showSendModeToggle) {
+        valueEl.innerHTML = '<span class="param-send-field param-component" data-send-input-mode="' + selectedMode + '">'
+          + '<span class="param-send-mode-wrap" role="radiogroup" aria-label="Send data input mode">'
+          + '<label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="' + escapeHtml(modeKey) + '" value="Hexa"' + (selectedMode === 'Hexa' ? ' checked' : '') + '> Hexa</label>'
+          + '<label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="' + escapeHtml(modeKey) + '" value="Text"' + (selectedMode === 'Text' ? ' checked' : '') + '> Text</label>'
+          + '</span>'
+          + '<span class="param-text-input-wrap">'
+          + '<input type="text" class="param-text-input" value="' + escapeHtml(current) + '" aria-label="' + label + '" placeholder="' + (selectedMode === 'Text' ? 'Enter text (converted to hex on send)' : 'Enter hex bytes') + '">'
+          + '<button type="button" class="param-send-btn" aria-label="Send ' + label + '">' + iconSvg('send') + '</button>'
+          + '</span>'
+          + '<span class="param-send-hex-preview">Hex to send: <span class="param-send-hex-preview-value">00</span></span>'
+          + '</span>';
+      } else {
+        valueEl.innerHTML = '<span class="param-text-input-wrap param-component">'
+          + '<input type="text" class="param-text-input" value="' + escapeHtml(current) + '"'
+          + (editable ? '' : ' readonly')
+          + ' aria-label="' + label + '">'
+          + (editable ? '<button type="button" class="param-send-btn" aria-label="Send ' + label + '">' + iconSvg('send') + '</button>' : '')
+          + '</span>';
+      }
+      const input = valueEl.querySelector('input.param-text-input');
+      if (!input) return;
+      if (!editable) return;
+
+      const fieldRoot = valueEl.querySelector('.param-send-field') || valueEl;
+      const previewValue = valueEl.querySelector('.param-send-hex-preview-value');
+      const modeRadios = valueEl.querySelectorAll('.param-send-mode');
+
+      const getSelectedMode = function() {
+        const checked = valueEl.querySelector('.param-send-mode:checked');
+        return checked ? checked.value : selectedMode;
+      };
+
+      const updateHexPreview = function() {
+        if (!previewValue) return;
+        const resolved = resolveSendDataHexFromMode(input.value, getSelectedMode());
+        previewValue.textContent = resolved.hex || '00';
+        previewValue.classList.toggle('is-invalid', !resolved.ok);
+      };
+
+      const syncModeUi = function() {
+        const mode = getSelectedMode();
+        if (fieldRoot && fieldRoot.dataset) fieldRoot.dataset.sendInputMode = mode;
+        getComponentOverride(card.dataset.paramKey).inputMode = mode;
+        input.placeholder = mode === 'Text'
+          ? 'Enter text (converted to hex on send)'
+          : 'Enter hex bytes';
+        updateHexPreview();
+      };
+
+      modeRadios.forEach(function(radio) {
+        radio.addEventListener('change', function() {
+          syncModeUi();
+          generateSchema();
+        });
+      });
+
       input.addEventListener('input', function() {
         valueEl.dataset.liveValue = input.value;
+        updateHexPreview();
         generateSchema();
       });
-      const commit = function() {
-        valueEl.dataset.liveValue = input.value;
-        getComponentOverride(card.dataset.paramKey).value = input.value;
+      const commit = function(options) {
+        const opts = options || {};
+        let nextValue = input.value;
+        if (opts.convertForSend && showSendModeToggle) {
+          const resolved = resolveSendDataHexFromMode(input.value, getSelectedMode());
+          updateHexPreview();
+          if (!resolved.ok) {
+            window.alert(resolved.error || 'Invalid send data value.');
+            return false;
+          }
+          nextValue = resolved.hex;
+          // Keep the typed text when Text mode is selected; send the hex payload value.
+          valueEl.dataset.liveValue = nextValue;
+          valueEl.dataset.sendHexValue = nextValue;
+          getComponentOverride(card.dataset.paramKey).value = nextValue;
+          getComponentOverride(card.dataset.paramKey).inputMode = getSelectedMode();
+          getComponentOverride(card.dataset.paramKey).sendHexValue = nextValue;
+          generateSchema();
+          return true;
+        }
+        valueEl.dataset.liveValue = nextValue;
+        getComponentOverride(card.dataset.paramKey).value = nextValue;
+        if (showSendModeToggle) {
+          getComponentOverride(card.dataset.paramKey).inputMode = getSelectedMode();
+        }
         generateSchema();
+        return true;
       };
-      input.addEventListener('change', commit);
+      input.addEventListener('change', function() { commit(); });
       input.addEventListener('keydown', function(event) {
         if (event.key === 'Enter') {
           event.preventDefault();
-          commit();
+          commit({ convertForSend: showSendModeToggle });
         }
       });
       const sendBtn = valueEl.querySelector('.param-send-btn');
@@ -21457,9 +21724,12 @@ if (!function_exists('view_ui_icon')) {
         sendBtn.addEventListener('click', function(event) {
           event.stopPropagation();
           sendBtn.classList.add('is-pressed');
-          commit();
+          commit({ convertForSend: showSendModeToggle });
           setTimeout(function() { sendBtn.classList.remove('is-pressed'); }, 260);
         });
+      }
+      if (showSendModeToggle) {
+        syncModeUi();
       }
     }
 
@@ -22128,7 +22398,7 @@ if (!function_exists('view_ui_icon')) {
       }
       applyComponentOverrides();
       generateSchema();
-      setStudioStatus('Component updated to ' + getComponentChoiceLabel(type || 'auto') + '. Save changes to keep it.');
+      setStudioStatus('Component updated to ' + getComponentChoiceLabel(type || 'auto') + '. Auto-saving…');
       commitThemeHistoryRecord();
     }
 
@@ -23947,7 +24217,7 @@ if (!function_exists('view_ui_icon')) {
             applyComponentOverrides();
           }
           generateSchema();
-          setStudioStatus('Parameter updated. Save changes to keep it.');
+          setStudioStatus('Parameter updated. Auto-saving…');
         };
         input.addEventListener('input', updateParameterOverride);
         input.addEventListener('change', function() {
@@ -24048,7 +24318,7 @@ if (!function_exists('view_ui_icon')) {
               }
             }
             generateSchema();
-            setStudioStatus((activeIconTargetType === 'meta' ? 'Parameter meta icon' : 'Parameter icon') + ' updated. Save Studio to keep it.');
+            setStudioStatus((activeIconTargetType === 'meta' ? 'Parameter meta icon' : 'Parameter icon') + ' updated. Auto-saving…');
             closeIconPicker();
             renderParametersButtons();
             commitThemeHistoryRecord();
@@ -24074,7 +24344,7 @@ if (!function_exists('view_ui_icon')) {
           applyTheme(currentTheme);
           generateSchema();
           closeIconPicker();
-          setStudioStatus('Header icon updated. Save changes to keep it.');
+          setStudioStatus('Header icon updated. Auto-saving…');
           commitThemeHistoryRecord();
         });
       });
@@ -27572,7 +27842,9 @@ if (!function_exists('view_ui_icon')) {
         .then(parseSaveResponse)
         .then(function(result) {
           const saved = result.success === true || result.success === 1 || result.success === '1';
-          setStudioStatus(result.message || (saved ? 'Auto-saved.' : 'Auto-save failed.'));
+          // Keep "Auto-saved." in the Studio UI even if the shared save endpoint
+          // still returns the manual-save success message (no Items.php change needed).
+          setStudioStatus(saved ? 'Auto-saved.' : (result.message || 'Auto-save failed.'));
           if (saved) {
             schemaCache.dirty = false;
           }
@@ -27648,9 +27920,11 @@ if (!function_exists('view_ui_icon')) {
     function generateSchema(options) {
       options = options || {};
       const writeOutput = options.writeOutput === true;
+      const forSave = options.forSave === true;
+      const skipAutoSave = options.skipAutoSave === true;
       // Rebuild when forced/saved/Skema — or automatically when cache is dirty/empty
       // so designers do not need to click Skema after every Studio change.
-      let rebuild = options.force === true || options.forSave === true || writeOutput === true;
+      let rebuild = options.force === true || forSave || writeOutput === true;
       if (!rebuild) {
         if (schemaCache.dirty || !schemaCache.schema) {
           rebuild = true;
@@ -27659,7 +27933,7 @@ if (!function_exists('view_ui_icon')) {
         }
       }
 
-      if (!options.force && !options.forSave && !writeOutput && !schemaCache.dirty && schemaCache.schema) {
+      if (!options.force && !forSave && !writeOutput && !schemaCache.dirty && schemaCache.schema) {
         if (writeOutput) writeCachedSchemaOutput();
         syncSchemaApiUrlField();
         return schemaCache.schema;
@@ -27675,6 +27949,11 @@ if (!function_exists('view_ui_icon')) {
         schemaCache.dirty = false;
         if (writeOutput) writeCachedSchemaOutput();
         syncSchemaApiUrlField();
+        // Persist Studio edits automatically. Skip when this rebuild is already
+        // building the POST body for save/auto-save (avoids a save loop).
+        if (!forSave && !skipAutoSave) {
+          scheduleAutoSaveSchema();
+        }
         return schema;
       } catch (error) {
         console.error('Schema generation failed:', error);
@@ -28225,7 +28504,7 @@ if (!function_exists('view_ui_icon')) {
         // Re-init components so dark/light slider shells + header chrome repaint fully.
         applyTheme(currentTheme, { reinitializeComponents: true });
         generateSchema();
-        setStudioStatus('Preset applied. Save changes to keep it.');
+        setStudioStatus('Preset applied. Auto-saving…');
         commitThemeHistoryRecord();
       });
     });
@@ -28393,7 +28672,7 @@ if (!function_exists('view_ui_icon')) {
       syncInputsFromTheme();
       applyTheme(currentTheme, { reinitializeComponents: true });
       generateSchema();
-      setStudioStatus('Theme reset in preview. Save to keep it.');
+      setStudioStatus('Theme reset in preview. Auto-saving…');
       commitThemeHistoryRecord();
     }
 

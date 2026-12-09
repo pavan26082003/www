@@ -55,6 +55,10 @@ if (is_file(__DIR__ . '/gps_track_auth_helpers.php')) {
 if (is_file(__DIR__ . '/ef_add_verify_response.php')) {
     include_once __DIR__ . '/ef_add_verify_response.php';
 }
+// Catalogue alias for firmware model names that have no product_api rows.
+if (is_file(__DIR__ . '/ef_catalog_model.php')) {
+    include_once __DIR__ . '/ef_catalog_model.php';
+}
 header('Content-Type: application/json');
 
 header('Content-Type: application/x-www-form-urlencoded');
@@ -9937,6 +9941,29 @@ $pagename=$dbcker['page_names'];
 }
 $access_token=$dbcker['access_token'];
 $curr_devicetype=$dbcker['current_devicetype'];
+$ef_used_catalog_alias = false;
+if (function_exists('ef_resolve_catalog_model')) {
+    $ef_catalog_model = ef_resolve_catalog_model($db, $model_name);
+    if ($ef_catalog_model !== $model_name) {
+        $model_name = $ef_catalog_model;
+        $ef_used_catalog_alias = true;
+        if (function_exists('ef_normalize_toggle_columns')) {
+            $dbcker = ef_normalize_toggle_columns($dbcker);
+        }
+    }
+}
+if (!is_string($curr_devicetype) || trim($curr_devicetype) === '' || strcasecmp(trim($curr_devicetype), 'NULL') === 0) {
+    $ef_device_label = '';
+    if (is_array($dbcker) && isset($dbcker['name'])) {
+        $ef_device_label = trim((string) $dbcker['name']);
+    }
+    if ($ef_device_label === '' || strcasecmp($ef_device_label, 'NULL') === 0) {
+        $ef_device_label = trim((string) $devicetype);
+    }
+    if ($ef_device_label !== '') {
+        $curr_devicetype = $ef_device_label;
+    }
+}
 
 
 
@@ -10599,8 +10626,10 @@ $output_string = implode(",", $formatted);
 } else {
     //echo "default_name array is empty.\n";
 }
- 
- 
+
+if (!empty($ef_used_catalog_alias) && function_exists('ef_overlay_catalog_frame')) {
+    $device = ef_overlay_catalog_frame($device, $curr_devicetype, $pagename, $payload);
+}
 
 $allData = array_merge($additionalData, $device);
 echo json_encode($allData);

@@ -74,4 +74,9 @@ class Modal_api_page_linking_model extends View_page_model
     {
         return parent::savePageParameterJsonMapping($modelno, $pageNameMap, $linkingData, $uiRows, $replace);
     }
+
+    public function syncLinkingMappingToVendorPageSequence($modelno, $modalId = null, $userId = null)
+    {
+        return parent::syncLinkingMappingToVendorPageSequence($modelno, $modalId, $userId);
+    }
 }

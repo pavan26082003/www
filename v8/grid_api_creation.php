@@ -128,7 +128,7 @@ if (!function_exists('grid_api_json')) {
         return $db;
     }
 
-    function grid_api_resolve_content(int $userId): array
+    function grid_api_resolve_content(int $userId, ?string &$contentUpdatedAt = null): array
     {
         if ($userId <= 0) {
             return array();
@@ -139,15 +139,22 @@ if (!function_exists('grid_api_json')) {
             grid_api_bootstrap_config();
             $db = grid_api_db_connect();
             if ($db) {
-                $stmt = $db->prepare('SELECT layout_json FROM app_home_page_settings WHERE user_id = ? LIMIT 1');
+                $stmt = $db->prepare('SELECT layout_json, updated_at FROM app_home_page_settings WHERE user_id = ? LIMIT 1');
                 if ($stmt) {
                     $stmt->bind_param('i', $userId);
                     $stmt->execute();
                     $row = $stmt->get_result()->fetch_assoc();
-                    if ($row && !empty($row['layout_json'])) {
-                        $layout = json_decode((string) $row['layout_json'], true);
-                        if (is_array($layout) && !empty($layout['gridPage']) && is_array($layout['gridPage'])) {
-                            $content = $layout['gridPage'];
+                    if ($row) {
+                        $rawUpdated = trim((string) ($row['updated_at'] ?? ''));
+                        if ($rawUpdated !== '') {
+                            $ts = strtotime($rawUpdated);
+                            $contentUpdatedAt = $ts ? gmdate('c', $ts) : $rawUpdated;
+                        }
+                        if (!empty($row['layout_json'])) {
+                            $layout = json_decode((string) $row['layout_json'], true);
+                            if (is_array($layout) && !empty($layout['gridPage']) && is_array($layout['gridPage'])) {
+                                $content = $layout['gridPage'];
+                            }
                         }
                     }
                     $stmt->close();
@@ -159,6 +166,23 @@ if (!function_exists('grid_api_json')) {
         }
 
         return is_array($content) ? $content : array();
+    }
+
+    /**
+     * Hash schema content without volatile SSO query values so change-detection
+     * stays stable even if a caller still issues a one-off token.
+     */
+    function grid_api_schema_content_hash($schema): string
+    {
+        $schemaJson = json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (!is_string($schemaJson) || $schemaJson === '') {
+            return '';
+        }
+        $stable = preg_replace('/([?&])grid_sso=[^&"\\\\]*/', '$1grid_sso=', $schemaJson);
+        if (!is_string($stable) || $stable === '') {
+            $stable = $schemaJson;
+        }
+        return hash('sha256', $stable);
     }
 
     function grid_api_public_endpoint(): string
@@ -204,7 +228,8 @@ if ($action !== 'get_grid') {
     ), 400);
 }
 
-$contentOverride = grid_api_resolve_content($userId);
+$contentUpdatedAt = null;
+$contentOverride = grid_api_resolve_content($userId, $contentUpdatedAt);
 $endpoint = grid_api_public_endpoint();
 $ssoToken = '';
 if ($userId > 0 && class_exists(\App\Libraries\GridWebSso::class, false)) {
@@ -217,7 +242,10 @@ $schema = \App\Libraries\GridSduiSchemaBuilder::build(array(
     'ssoToken' => $ssoToken,
 ));
 
-$schemaJson = json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$contentHash = grid_api_schema_content_hash($schema);
+if ($contentHash !== '' && !headers_sent()) {
+    header('ETag: "' . substr($contentHash, 0, 32) . '"');
+}
 grid_api_json(array(
     'success' => true,
     'user_id' => $userId > 0 ? $userId : null,
@@ -225,8 +253,9 @@ grid_api_json(array(
     'routeId' => 'grid',
     'schema_rev' => (string) ($schema['schema_rev'] ?? ''),
     'schema_version' => $schema['schemaVersion'] ?? '3.0.0',
-    'updated_at' => gmdate('c'),
-    'contentHash' => is_string($schemaJson) ? hash('sha256', $schemaJson) : '',
+    // Real content stamp when available — never request time (avoids false "changed").
+    'updated_at' => is_string($contentUpdatedAt) && $contentUpdatedAt !== '' ? $contentUpdatedAt : null,
+    'contentHash' => $contentHash,
     'gridApiUrl' => $endpoint,
     'schema' => $schema,
 ));

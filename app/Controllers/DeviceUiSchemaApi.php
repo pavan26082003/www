@@ -35,20 +35,36 @@ class DeviceUiSchemaApi extends Controller
 
             // Auto-create only when missing. Syncing on every GET blows past the
             // app's ~20s timeout on large models; write paths already autoPersist.
+            $autoPersistResult = null;
             if (!$isPartialDelivery
                 && method_exists($itemsModel, 'hasPersistedDeviceUiSchema')
                 && !$itemsModel->hasPersistedDeviceUiSchema($modelno, $nodeId)
                 && method_exists($itemsModel, 'autoPersistDeviceUiSchema')) {
-                $itemsModel->autoPersistDeviceUiSchema($modelno, $nodeId);
+                if (function_exists('set_time_limit')) {
+                    @set_time_limit(90);
+                }
+                $autoPersistResult = $itemsModel->autoPersistDeviceUiSchema($modelno, $nodeId);
             }
             $schema = $itemsModel->getDeviceUiSchema($modelno, $nodeId);
 
             if (!is_array($schema)) {
+                $persistError = '';
+                if (is_array($autoPersistResult)) {
+                    $persistError = trim((string) ($autoPersistResult['error'] ?? $autoPersistResult['reason'] ?? ''));
+                }
+                if ($persistError === '' && method_exists($itemsModel, 'getDeviceUiSaveError')) {
+                    $persistError = trim((string) $itemsModel->getDeviceUiSaveError());
+                }
                 return $this->apiErrorResponse(
                     'DEVICE_UI_SCHEMA_NOT_FOUND',
-                    'No saved UI schema was found for this model.',
+                    $persistError !== ''
+                        ? ('No saved UI schema was found for this model. Auto-generate failed: ' . $persistError)
+                        : 'No saved UI schema was found for this model. Link parameters or open Design Studio once to create it.',
                     404,
-                    ['model_no' => $modelno]
+                    [
+                        'model_no' => $modelno,
+                        'autoPersist' => $autoPersistResult,
+                    ]
                 );
             }
 

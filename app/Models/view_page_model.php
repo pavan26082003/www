@@ -195,6 +195,215 @@ public function getLinkingPageOptions($user_id, $modelno, $id = null)
     return $pageOptions;
 }
 
+/**
+ * Rewrite api_page_linking_data page numbers to match vendorproduct_pages.sequence_no.
+ * Matches pages by name so Add Pages reorder and Linking drag stay in sync.
+ */
+public function syncLinkingMappingToVendorPageSequence($modelno, $modalId = null, $userId = null)
+{
+    $modelno = trim((string) $modelno);
+    if ($modelno === '') {
+        return false;
+    }
+
+    $this->linkingPageOptionsCache = [];
+    unset($this->pageParameterMappingCache[$modelno], $this->pageParameterMappingBuilding[$modelno]);
+
+    $pageOptions = $this->getLinkingPageOptions($userId, $modelno, $modalId);
+    if (empty($pageOptions)) {
+        return false;
+    }
+
+    $nameToNewNo = [];
+    $newPageNames = [];
+    foreach ($pageOptions as $option) {
+        $pageName = trim((string) ($option['page_name'] ?? ''));
+        $pageNo = trim((string) ($option['page_no'] ?? ''));
+        if ($pageName === '' || $pageNo === '') {
+            continue;
+        }
+        $nameToNewNo[strtolower($pageName)] = $pageNo;
+        $newPageNames[$pageNo] = $pageName;
+    }
+
+    if (empty($nameToNewNo)) {
+        return false;
+    }
+
+    if (!$this->db->tableExists('api_page_linking_data')) {
+        return true;
+    }
+
+    $record = $this->db->table('api_page_linking_data')
+        ->where('model_name', $modelno)
+        ->orderBy('created_at', 'DESC')
+        ->get()
+        ->getRowArray();
+
+    if (empty($record)) {
+        return true;
+    }
+
+    $pageNames = json_decode($record['page_names'] ?? '[]', true);
+    $linkingData = json_decode($record['linking_data'] ?? '[]', true);
+    if (!is_array($pageNames)) {
+        $pageNames = [];
+    }
+    if (!is_array($linkingData)) {
+        $linkingData = [];
+    }
+
+    $uiRows = [];
+    if (isset($linkingData['__ui_rows__']) && is_array($linkingData['__ui_rows__'])) {
+        $uiRows = $linkingData['__ui_rows__'];
+    }
+    $removedPages = null;
+    if (isset($linkingData['__removed_pages__']) && is_array($linkingData['__removed_pages__'])) {
+        $removedPages = $linkingData['__removed_pages__'];
+    }
+    unset($linkingData['__ui_rows__'], $linkingData['__removed_pages__']);
+
+    $resolveNewPageNo = function ($pageName, $fallbackPageNo = '') use ($nameToNewNo, $pageNames) {
+        $pageName = trim((string) $pageName);
+        if ($pageName !== '') {
+            $key = strtolower($pageName);
+            if (isset($nameToNewNo[$key])) {
+                return $nameToNewNo[$key];
+            }
+        }
+
+        $fallbackPageNo = trim((string) $fallbackPageNo);
+        if ($fallbackPageNo !== '' && isset($pageNames[$fallbackPageNo])) {
+            $mappedName = trim((string) $pageNames[$fallbackPageNo]);
+            $mappedKey = strtolower($mappedName);
+            if ($mappedName !== '' && isset($nameToNewNo[$mappedKey])) {
+                return $nameToNewNo[$mappedKey];
+            }
+        }
+
+        return '';
+    };
+
+    $remappedLinking = [];
+    foreach ($linkingData as $linkKey => $entries) {
+        if (!is_array($entries)) {
+            continue;
+        }
+
+        foreach ($entries as $entry) {
+            $pageName = '';
+            $oldPageNo = '';
+            $parameter = '';
+            $sequence = 1;
+            $normalizedEntry = [];
+
+            if (is_array($entry)) {
+                $pageName = trim((string) ($entry['page_name'] ?? ''));
+                $oldPageNo = trim((string) ($entry['page_no'] ?? ''));
+                $parameter = trim((string) ($entry['parameter'] ?? ''));
+                $sequence = max(1, (int) ($entry['sequence'] ?? 1));
+                $normalizedEntry = $entry;
+            } else {
+                $parameter = trim((string) $entry);
+                $oldPageNo = trim((string) $linkKey);
+                if ($oldPageNo !== '' && !ctype_digit($oldPageNo)) {
+                    $pageName = $oldPageNo;
+                    $oldPageNo = '';
+                }
+            }
+
+            if ($pageName === '') {
+                if ($oldPageNo !== '' && isset($pageNames[$oldPageNo])) {
+                    $pageName = trim((string) $pageNames[$oldPageNo]);
+                } elseif (!ctype_digit((string) $linkKey)) {
+                    $pageName = trim((string) $linkKey);
+                }
+            }
+
+            if ($parameter === '') {
+                continue;
+            }
+
+            $newPageNo = $resolveNewPageNo($pageName, $oldPageNo !== '' ? $oldPageNo : (string) $linkKey);
+            if ($newPageNo === '') {
+                continue;
+            }
+
+            $canonicalName = $newPageNames[$newPageNo] ?? $pageName;
+            $normalizedEntry['parameter'] = $parameter;
+            $normalizedEntry['page_no'] = $newPageNo;
+            $normalizedEntry['page_name'] = $canonicalName;
+            $normalizedEntry['sequence'] = $sequence;
+
+            if (!isset($remappedLinking[$newPageNo])) {
+                $remappedLinking[$newPageNo] = [];
+            }
+            $remappedLinking[$newPageNo][] = $normalizedEntry;
+        }
+    }
+
+    $remappedUiRows = [];
+    foreach ($uiRows as $uiRow) {
+        if (!is_array($uiRow)) {
+            continue;
+        }
+
+        $pageName = trim((string) ($uiRow['page_name'] ?? ''));
+        $oldPageNo = trim((string) ($uiRow['page_no'] ?? ''));
+        $newPageNo = $resolveNewPageNo($pageName, $oldPageNo);
+        if ($newPageNo === '') {
+            continue;
+        }
+
+        $parameters = [];
+        if (!empty($uiRow['parameters']) && is_array($uiRow['parameters'])) {
+            foreach ($uiRow['parameters'] as $parameter) {
+                $parameter = trim((string) $parameter);
+                if ($parameter !== '' && !in_array($parameter, $parameters, true)) {
+                    $parameters[] = $parameter;
+                }
+            }
+        } else {
+            $parameter = trim((string) ($uiRow['parameter'] ?? ''));
+            if ($parameter !== '') {
+                $parameters[] = $parameter;
+            }
+        }
+
+        if (empty($parameters)) {
+            continue;
+        }
+
+        $remappedUiRows[] = [
+            'page_no' => $newPageNo,
+            'page_name' => $newPageNames[$newPageNo] ?? $pageName,
+            'parameters' => $parameters,
+            'sequence' => (int) $newPageNo,
+        ];
+    }
+
+    usort($remappedUiRows, static function ($a, $b) {
+        return ((int) ($a['page_no'] ?? 0)) <=> ((int) ($b['page_no'] ?? 0));
+    });
+
+    if (empty($remappedLinking) && empty($remappedUiRows)) {
+        // Avoid wiping a mapping when nothing could be remapped.
+        return true;
+    }
+
+    if (is_array($removedPages) && !empty($removedPages)) {
+        $remappedLinking['__removed_pages__'] = array_values($removedPages);
+    }
+
+    return $this->savePageParameterJsonMapping(
+        $modelno,
+        $newPageNames,
+        $remappedLinking,
+        $remappedUiRows,
+        true
+    );
+}
+
 public function getProductApiPageParameterRows($modelno, $userId = null, $itemId = 0)
 {
     $modelno = trim((string) $modelno);
@@ -5718,6 +5927,8 @@ public function generateInitialDeviceUiSchema($modelno, $nodeId = '')
         'theme' => [
             // Runtime appearance: system follows the phone; light/dark stay in-app.
             // pagePager requires accent|primary, radius.pill, and progress.height.
+            // apiControlGroup also requires borders.size + spacing.cardPadding +
+            // parameterCard/metaChip color tokens (filled again by the normalizer).
             'mode' => 'system',
             'defaultMode' => 'system',
             'followSystem' => true,
@@ -5725,7 +5936,9 @@ public function generateInitialDeviceUiSchema($modelno, $nodeId = '')
             'colors' => [
                 'background' => '#0B1220',
                 'surface' => '#1E293B',
+                'card' => '#1E293B',
                 'text' => '#F8FAFC',
+                'mutedText' => '#94A3B8',
                 'accent' => '#60A5FA',
                 'primary' => '#60A5FA',
                 'border' => '#334155',
@@ -5734,6 +5947,21 @@ public function generateInitialDeviceUiSchema($modelno, $nodeId = '')
                 'card' => 16,
                 'button' => 14,
                 'pill' => 999,
+            ],
+            'borders' => [
+                'size' => 1,
+                'color' => '#334155',
+                'card' => [
+                    'width' => 1,
+                    'color' => '#334155',
+                ],
+            ],
+            'spacing' => [
+                'pagePadding' => 18,
+                'cardPadding' => 14,
+                'cardGap' => 14,
+                'page' => 18,
+                'card' => 14,
             ],
             'progress' => [
                 'height' => 5,
@@ -7378,9 +7606,7 @@ private function repairDeviceUiSchemaP0Contracts(array $schema)
                 true,
                 $accent
             );
-            $control['uiParts'] = ['textField', 'sendButton'];
-            $control['uiCount'] = 2;
-            $control['relatedUiCount'] = 3;
+            $control = $this->deviceUiEnsureSendDataInputModeContract($control);
         }
 
         // One authoritative component selection drives flutterWidget and the nested
@@ -7686,8 +7912,121 @@ private function deviceUiMergeSendButtonProps($existing, $binding, $visible = tr
     $existing['visible'] = array_key_exists('visible', $existing)
         ? (bool) $existing['visible']
         : (bool) $visible;
+    if (isset($existing['inputMode']) && is_array($existing['inputMode'])) {
+        $existing['inputMode'] = $this->deviceUiNormalizeInputModeProps($existing['inputMode']);
+    }
 
     return $existing;
+}
+
+private function deviceUiNormalizeInputModeProps($existing = null)
+{
+    $mode = 'Hexa';
+    if (is_array($existing)) {
+        $raw = strtolower(trim((string) ($existing['value'] ?? 'Hexa')));
+        if ($raw === 'text') {
+            $mode = 'Text';
+        }
+    }
+
+    return [
+        'options' => ['Hexa', 'Text'],
+        'value' => $mode,
+        'encodeTextToHex' => true,
+        'convertOnSend' => true,
+    ];
+}
+
+private function deviceUiControlLooksLikeSendData(array $control)
+{
+    $names = [
+        $control['parameterName'] ?? null,
+        $control['parameter'] ?? null,
+        $control['label'] ?? null,
+        $control['groupParameter'] ?? null,
+    ];
+    foreach ($names as $name) {
+        // Lowercase FIRST — [^a-z0-9] would otherwise strip uppercase A-Z ("Send Data" → "endata").
+        $key = preg_replace('/[^a-z0-9]+/', '', strtolower((string) $name));
+        if ($key === 'senddata') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+private function deviceUiEnsureSendDataInputModeContract(array $control)
+{
+    if (!isset($control['component']) || !is_array($control['component'])) {
+        $control['component'] = [];
+    }
+    if (!isset($control['component']['props']) || !is_array($control['component']['props'])) {
+        $control['component']['props'] = [];
+    }
+
+    $existing = null;
+    if (isset($control['component']['props']['inputMode']) && is_array($control['component']['props']['inputMode'])) {
+        $existing = $control['component']['props']['inputMode'];
+    } elseif (isset($control['component']['props']['sendButton']['inputMode'])
+        && is_array($control['component']['props']['sendButton']['inputMode'])) {
+        $existing = $control['component']['props']['sendButton']['inputMode'];
+    }
+
+    $shouldPublish = $this->deviceUiControlLooksLikeSendData($control) || is_array($existing);
+    if (!$shouldPublish) {
+        $control['uiParts'] = ['textField', 'sendButton'];
+        $control['uiCount'] = $control['uiCount'] ?? 2;
+        $control['relatedUiCount'] = $control['relatedUiCount'] ?? 3;
+
+        return $control;
+    }
+
+    $inputMode = $this->deviceUiNormalizeInputModeProps($existing);
+    $control['component']['props']['inputMode'] = $inputMode;
+    if (!isset($control['component']['props']['sendButton']) || !is_array($control['component']['props']['sendButton'])) {
+        $control['component']['props']['sendButton'] = [];
+    }
+    $control['component']['props']['sendButton']['inputMode'] = $inputMode;
+    $control['uiParts'] = ['inputMode', 'textField', 'sendButton'];
+    $control['uiCount'] = 3;
+    $control['relatedUiCount'] = 4;
+
+    return $control;
+}
+
+private function deviceUiEnsureInputModeOnWidgetTree(&$node, $inputMode)
+{
+    if (!is_array($node) || !is_array($inputMode)) {
+        return;
+    }
+    $normalized = $this->deviceUiNormalizeInputModeProps($inputMode);
+    $walk = function (&$target) use (&$walk, $normalized) {
+        if (!is_array($target)) {
+            return;
+        }
+        $type = strtolower(trim((string) ($target['type'] ?? '')));
+        if ($type === 'textfield') {
+            if (!isset($target['properties']) || !is_array($target['properties'])) {
+                $target['properties'] = [];
+            }
+            if (!isset($target['properties']['props']) || !is_array($target['properties']['props'])) {
+                $target['properties']['props'] = [];
+            }
+            $target['properties']['props']['inputMode'] = $normalized;
+            if (!isset($target['properties']['props']['sendButton']) || !is_array($target['properties']['props']['sendButton'])) {
+                $target['properties']['props']['sendButton'] = [];
+            }
+            $target['properties']['props']['sendButton']['inputMode'] = $normalized;
+        }
+        foreach ($target as &$child) {
+            if (is_array($child)) {
+                $walk($child);
+            }
+        }
+        unset($child);
+    };
+    $walk($node);
 }
 
 /**
@@ -8476,11 +8815,10 @@ private function ensureDeviceUiControlWidgetTrees(array $schema)
                 true,
                 $accent
             );
-            $control['uiParts'] = ['textField', 'sendButton'];
-            $control['uiCount'] = 2;
-            $control['relatedUiCount'] = 3;
+            $control = $this->deviceUiEnsureSendDataInputModeContract($control);
             if (!empty($control['component']['widgetTree']) && is_array($control['component']['widgetTree'])) {
                 $this->deviceUiEnsureSendButtonOnWidgetTree($control['component']['widgetTree'], $binding, $accent);
+                $this->deviceUiEnsureInputModeOnWidgetTree($control['component']['widgetTree'], $control['component']['props']['inputMode'] ?? null);
             }
         }
     }
@@ -9072,9 +9410,23 @@ private function attachDeviceUiFlutterContract(array $schema)
                     'layout' => [
                         'type' => 'grid',
                         'columns' => ['auto', '1fr', 'auto'],
-                        'gap' => 10,
+                        'mainAxisAlignment' => 'spaceBetween',
+                        'justifyContent' => 'space-between',
                         'alignItems' => 'center',
+                        'crossAxisAlignment' => 'center',
+                        'gap' => 10,
+                        'width' => 'expanded',
+                        'accessoryAlign' => 'end',
+                        'accessoryPlacement' => 'trailing',
+                        'slots' => [
+                            'icon' => ['flex' => 0, 'align' => 'start'],
+                            'content' => ['flex' => 1, 'expand' => true, 'width' => 'expanded'],
+                            'accessory' => ['flex' => 0, 'align' => 'end'],
+                        ],
                     ],
+                    'mainAxisAlignment' => 'spaceBetween',
+                    'accessoryAlign' => 'end',
+                    'accessoryPlacement' => 'trailing',
                     'minHeight' => 60,
                     'gap' => 10,
                     'parts' => [
@@ -9189,8 +9541,19 @@ private function enforceDeviceUiPreviewPixelParity(array $schema): array
         'layout' => [
             'type' => 'grid',
             'columns' => ['auto', '1fr', 'auto'],
-            'gap' => 10,
+            'mainAxisAlignment' => 'spaceBetween',
+            'justifyContent' => 'space-between',
             'alignItems' => 'center',
+            'crossAxisAlignment' => 'center',
+            'gap' => 10,
+            'width' => 'expanded',
+            'accessoryAlign' => 'end',
+            'accessoryPlacement' => 'trailing',
+            'slots' => [
+                'icon' => ['flex' => 0, 'align' => 'start'],
+                'content' => ['flex' => 1, 'expand' => true, 'width' => 'expanded'],
+                'accessory' => ['flex' => 0, 'align' => 'end'],
+            ],
         ],
         'minHeight' => 60,
         'gap' => 10,
@@ -9251,6 +9614,9 @@ private function enforceDeviceUiPreviewPixelParity(array $schema): array
         'metaChip' => [
             'minWidth' => 40,
             'height' => 32,
+            'paddingHorizontal' => 8,
+            'gap' => 5,
+            'shape' => 'pill',
             'fontSize' => 11,
             'fontWeight' => 600,
             'iconSize' => 14,
@@ -9264,22 +9630,20 @@ private function enforceDeviceUiPreviewPixelParity(array $schema): array
     ];
     foreach ($paths as $path) {
         $cursor = &$schema;
-        $ok = true;
         foreach ($path as $segment) {
             if (!isset($cursor[$segment]) || !is_array($cursor[$segment])) {
-                $ok = false;
-                break;
+                $cursor[$segment] = [];
             }
             $cursor = &$cursor[$segment];
-        }
-        if (!$ok) {
-            unset($cursor);
-            continue;
         }
         $cursor['layout'] = $parity['layout'];
         $cursor['minHeight'] = $parity['minHeight'];
         $cursor['gap'] = $parity['gap'];
         $cursor['alignItems'] = 'center';
+        $cursor['mainAxisAlignment'] = 'spaceBetween';
+        $cursor['justifyContent'] = 'space-between';
+        $cursor['accessoryAlign'] = 'end';
+        $cursor['accessoryPlacement'] = 'trailing';
         if (!isset($cursor['parts']) || !is_array($cursor['parts'])) {
             $cursor['parts'] = [];
         }

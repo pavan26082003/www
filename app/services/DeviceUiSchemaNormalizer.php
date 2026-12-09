@@ -89,6 +89,10 @@ class DeviceUiSchemaNormalizer
         // pagePager hard-fails without these tokens. Fill only missing keys so
         // Studio-authored themes keep their values; auto/bootstrap schemas render.
         $schema = self::ensurePagerThemeTokens($schema);
+        // apiControlGroup hard-fails without parameterCard / metaChip / borders /
+        // spacing tokens. Fill only missing keys so every model/account works
+        // without opening Design Studio or clicking Save Changes.
+        $schema = self::ensureApiControlGroupThemeTokens($schema);
 
         if ($nodeId !== '') {
             $schema = self::applyTestNodesNodeDetails($schema, $nodeId, $modelNo);
@@ -151,6 +155,9 @@ class DeviceUiSchemaNormalizer
         $schema = self::normalizeIcons($schema, $report);
         $schema = self::recordValidation($schema, $report);
         $schema = self::attachModeThemes($schema, $userId);
+        // After appearance remaps colors, re-bake brand_mark.src (Flutter often
+        // ignores srcDark/srcLight). Prevents white-on-white logos in Light theme.
+        $schema = self::applyThemeAwareBrandLogo($schema);
         // Pixel parity last so later contract rewrites cannot wipe preview sizes
         // (e.g. sendButton rebuilt without width/height in normalizeControlContracts).
         $schema = self::applyPreviewPixelParity($schema);
@@ -1498,6 +1505,177 @@ class DeviceUiSchemaNormalizer
     }
 
     /**
+     * Re-bake brand logo primary src for the active appearance.
+     * Light → efactor-logo.png (dark wordmark). Dark → efactor-logo_light.png (white wordmark).
+     * Additive only: keeps srcLight/srcDark companions for clients that swap.
+     */
+    private static function applyThemeAwareBrandLogo(array $schema): array
+    {
+        $mode = strtolower(trim((string) (
+            $schema['theme']['themeMode']
+            ?? $schema['theme']['mode']
+            ?? $schema['state']['global']['themeMode']
+            ?? ''
+        )));
+
+        $cdnLight = 'https://efactor.tech/assets/images/efactor-logo.png';
+        $cdnDark = 'https://efactor.tech/assets/images/efactor-logo_light.png';
+
+        $lightUrl = $cdnLight;
+        $darkUrl = $cdnDark;
+
+        $pickExisting = static function ($value) {
+            $url = trim((string) $value);
+            return $url !== '' ? $url : '';
+        };
+
+        if (isset($schema['assets']['brandLogo']) && is_array($schema['assets']['brandLogo'])) {
+            $asset = $schema['assets']['brandLogo'];
+            $lightUrl = $pickExisting($asset['urlLight'] ?? $asset['previewUrlLight'] ?? $asset['url'] ?? '') ?: $cdnLight;
+            $darkUrl = $pickExisting($asset['urlDark'] ?? $asset['previewUrlDark'] ?? '') ?: $cdnDark;
+            // Official Efactor CDN pair — never trust a swapped companion.
+            if (stripos($lightUrl, 'efactor-logo') !== false || stripos($darkUrl, 'efactor-logo') !== false) {
+                $lightUrl = $cdnLight;
+                $darkUrl = $cdnDark;
+            }
+        } elseif (isset($schema['meta']['links']) && is_array($schema['meta']['links'])) {
+            $lightUrl = $pickExisting($schema['meta']['links']['brandLogoLight'] ?? '') ?: $cdnLight;
+            $darkUrl = $pickExisting($schema['meta']['links']['brandLogoDark'] ?? '') ?: $cdnDark;
+            if (stripos($lightUrl, 'efactor-logo') !== false || stripos($darkUrl, 'efactor-logo') !== false) {
+                $lightUrl = $cdnLight;
+                $darkUrl = $cdnDark;
+            }
+        }
+
+        // Match App Home: dark → dark mark; light/system → light mark in primary src.
+        $useDark = ($mode === 'dark');
+        $activeUrl = $useDark ? $darkUrl : $lightUrl;
+
+        if (isset($schema['assets']) && is_array($schema['assets'])) {
+            if (!isset($schema['assets']['brandLogo']) || !is_array($schema['assets']['brandLogo'])) {
+                $schema['assets']['brandLogo'] = [];
+            }
+            $schema['assets']['brandLogo'] = array_merge($schema['assets']['brandLogo'], [
+                'src' => $activeUrl,
+                'url' => $activeUrl,
+                'activeUrl' => $activeUrl,
+                'urlLight' => $lightUrl,
+                'previewUrlLight' => $lightUrl,
+                'urlDark' => $darkUrl,
+                'previewUrlDark' => $darkUrl,
+                'themeAware' => true,
+            ]);
+        }
+
+        if (isset($schema['meta']['links']) && is_array($schema['meta']['links'])) {
+            $schema['meta']['links']['brandLogo'] = $activeUrl;
+            $schema['meta']['links']['brandLogoLight'] = $lightUrl;
+            $schema['meta']['links']['brandLogoDark'] = $darkUrl;
+        }
+
+        if (isset($schema['mobileView']['brandStrip']) && is_array($schema['mobileView']['brandStrip'])) {
+            $schema['mobileView']['brandStrip']['logoUrl'] = $activeUrl;
+            $schema['mobileView']['brandStrip']['logoUrlLight'] = $lightUrl;
+            $schema['mobileView']['brandStrip']['logoUrlDark'] = $darkUrl;
+        }
+
+        foreach (['ui', 'app', 'mobileView', 'pages', 'extensions', 'controls'] as $rootKey) {
+            if (isset($schema[$rootKey]) && is_array($schema[$rootKey])) {
+                self::bakeBrandLogoNode($schema[$rootKey], $activeUrl, $lightUrl, $darkUrl);
+            }
+        }
+
+        return $schema;
+    }
+
+    /**
+     * Walk widget trees and bake theme-correct logo into primary src fields.
+     */
+    private static function bakeBrandLogoNode(&$node, string $activeUrl, string $lightUrl, string $darkUrl, int $depth = 0): void
+    {
+        if (!is_array($node) || $depth > 60) {
+            return;
+        }
+
+        $id = strtolower(trim((string) ($node['id'] ?? '')));
+        $type = strtolower(trim((string) ($node['type'] ?? $node['component'] ?? '')));
+        $isBrandMark = in_array($id, ['brand_mark', 'brand-mark', 'brandmark'], true);
+        $isBrandStrip = in_array($id, ['brand_strip', 'brand-strip', 'brandstrip'], true)
+            || in_array($type, ['brandbar', 'brandstrip'], true);
+
+        if ($isBrandMark) {
+            foreach (['src', 'url', 'logoUrl', 'imageUrl'] as $key) {
+                if (array_key_exists($key, $node) || $key === 'src') {
+                    $node[$key] = $activeUrl;
+                }
+            }
+            $node['srcLight'] = $lightUrl;
+            $node['urlLight'] = $lightUrl;
+            $node['logoUrlLight'] = $lightUrl;
+            $node['imageUrlLight'] = $lightUrl;
+            $node['srcDark'] = $darkUrl;
+            $node['urlDark'] = $darkUrl;
+            $node['logoUrlDark'] = $darkUrl;
+            $node['imageUrlDark'] = $darkUrl;
+            $node['themeAware'] = true;
+        }
+
+        if ($isBrandStrip) {
+            if (isset($node['props']['logo']) && is_array($node['props']['logo'])) {
+                $node['props']['logo']['src'] = $activeUrl;
+                $node['props']['logo']['url'] = $activeUrl;
+                $node['props']['logo']['srcLight'] = $lightUrl;
+                $node['props']['logo']['urlLight'] = $lightUrl;
+                $node['props']['logo']['srcDark'] = $darkUrl;
+                $node['props']['logo']['urlDark'] = $darkUrl;
+                $node['props']['logo']['themeAware'] = true;
+            }
+            if (isset($node['properties']['props']['logo']) && is_array($node['properties']['props']['logo'])) {
+                $logo =& $node['properties']['props']['logo'];
+                $logo['src'] = $activeUrl;
+                $logo['url'] = $activeUrl;
+                $logo['srcLight'] = $lightUrl;
+                $logo['urlLight'] = $lightUrl;
+                $logo['srcDark'] = $darkUrl;
+                $logo['urlDark'] = $darkUrl;
+                $logo['themeAware'] = true;
+                unset($logo);
+            }
+            if (isset($node['brand']) && is_array($node['brand'])) {
+                $node['brand']['logoUrl'] = $activeUrl;
+                $node['brand']['logoUrlLight'] = $lightUrl;
+                $node['brand']['logoUrlDark'] = $darkUrl;
+            }
+            if (array_key_exists('logoUrl', $node) || array_key_exists('logoUrlDark', $node)) {
+                $node['logoUrl'] = $activeUrl;
+                $node['logoUrlLight'] = $lightUrl;
+                $node['logoUrlDark'] = $darkUrl;
+            }
+        }
+
+        // Also catch image nodes whose src already points at an Efactor logo asset.
+        if (!$isBrandMark && isset($node['src']) && is_string($node['src'])
+            && stripos($node['src'], 'efactor-logo') !== false
+        ) {
+            $node['src'] = $activeUrl;
+            if (array_key_exists('url', $node)) {
+                $node['url'] = $activeUrl;
+            }
+            $node['srcLight'] = $lightUrl;
+            $node['srcDark'] = $darkUrl;
+            $node['themeAware'] = true;
+        }
+
+        foreach ($node as $key => &$child) {
+            if (!is_array($child) || self::schemaWalkSkipKey($key)) {
+                continue;
+            }
+            self::bakeBrandLogoNode($child, $activeUrl, $lightUrl, $darkUrl, $depth + 1);
+        }
+        unset($child);
+    }
+
+    /**
      * Pixel-to-pixel with Views/items/view_page_ui.php .phone-shell ParameterCard CSS.
      * Rewrites known size/alignment style values only - no schema structure change.
      */
@@ -1507,8 +1685,20 @@ class DeviceUiSchemaNormalizer
             'layout' => [
                 'type' => 'grid',
                 'columns' => ['auto', '1fr', 'auto'],
-                'gap' => 10,
+                // Flutter Row equivalents of CSS grid auto/1fr/auto.
+                'mainAxisAlignment' => 'spaceBetween',
+                'justifyContent' => 'space-between',
                 'alignItems' => 'center',
+                'crossAxisAlignment' => 'center',
+                'gap' => 10,
+                'width' => 'expanded',
+                'accessoryAlign' => 'end',
+                'accessoryPlacement' => 'trailing',
+                'slots' => [
+                    'icon' => ['flex' => 0, 'align' => 'start'],
+                    'content' => ['flex' => 1, 'expand' => true, 'width' => 'expanded'],
+                    'accessory' => ['flex' => 0, 'align' => 'end'],
+                ],
             ],
             'minHeight' => 60,
             'gap' => 10,
@@ -1569,6 +1759,9 @@ class DeviceUiSchemaNormalizer
             'metaChip' => [
                 'minWidth' => 40,
                 'height' => 32,
+                'paddingHorizontal' => 8,
+                'gap' => 5,
+                'shape' => 'pill',
                 'fontSize' => 11,
                 'fontWeight' => 600,
                 'iconSize' => 14,
@@ -1580,7 +1773,7 @@ class DeviceUiSchemaNormalizer
             ['extensions', 'universalUi', 'designSystem', 'componentStyles', 'parameterCard'],
             ['extensions', 'serverDrivenUi', 'designSystem', 'componentStyles', 'parameterCard'],
         ] as $path) {
-            $schema = self::mergeParameterCardParityPath($schema, $path, $parity);
+            $schema = self::mergeParameterCardParityPath($schema, $path, $parity, true);
         }
 
         if (isset($schema['controls']) && is_array($schema['controls'])) {
@@ -1606,13 +1799,20 @@ class DeviceUiSchemaNormalizer
         return $schema;
     }
 
-    private static function mergeParameterCardParityPath(array $schema, array $path, array $parity): array
+    /**
+     * @param array<int, string> $path
+     * @param array<string, mixed> $parity
+     */
+    private static function mergeParameterCardParityPath(array $schema, array $path, array $parity, bool $createMissing = false): array
     {
         $cursor = &$schema;
         foreach ($path as $segment) {
             if (!isset($cursor[$segment]) || !is_array($cursor[$segment])) {
-                unset($cursor);
-                return $schema;
+                if (!$createMissing) {
+                    unset($cursor);
+                    return $schema;
+                }
+                $cursor[$segment] = [];
             }
             $cursor = &$cursor[$segment];
         }
@@ -1620,6 +1820,11 @@ class DeviceUiSchemaNormalizer
         $cursor['minHeight'] = $parity['minHeight'];
         $cursor['gap'] = $parity['gap'];
         $cursor['alignItems'] = 'center';
+        $cursor['mainAxisAlignment'] = 'spaceBetween';
+        $cursor['justifyContent'] = 'space-between';
+        $cursor['crossAxisAlignment'] = 'center';
+        $cursor['accessoryAlign'] = 'end';
+        $cursor['accessoryPlacement'] = 'trailing';
         if (!isset($cursor['parts']) || !is_array($cursor['parts'])) {
             $cursor['parts'] = [];
         }
@@ -1650,6 +1855,39 @@ class DeviceUiSchemaNormalizer
             'iconSize' => min((int) ($bubble['iconSize'] ?? 22), 22),
             'shape' => 'circle',
         ]);
+        // Push toggles/buttons to the trailing edge (match web .param-main-row grid).
+        $control['styles']['layout'] = $parity['layout'];
+        $control['styles']['mainAxisAlignment'] = 'spaceBetween';
+        $control['styles']['justifyContent'] = 'space-between';
+        $control['styles']['accessoryAlign'] = 'end';
+        $control['styles']['accessoryPlacement'] = 'trailing';
+
+        if (isset($control['component']['props']['cardStyle']) && is_array($control['component']['props']['cardStyle'])) {
+            $control['component']['props']['cardStyle']['layout'] = $parity['layout'];
+            $control['component']['props']['cardStyle']['mainAxisAlignment'] = 'spaceBetween';
+            $control['component']['props']['cardStyle']['justifyContent'] = 'space-between';
+            $control['component']['props']['cardStyle']['accessoryAlign'] = 'end';
+            $control['component']['props']['cardStyle']['accessoryPlacement'] = 'trailing';
+        }
+        if (isset($control['component']['widgetTree']['properties']['props']['cardStyle'])
+            && is_array($control['component']['widgetTree']['properties']['props']['cardStyle'])) {
+            $cardStyle =& $control['component']['widgetTree']['properties']['props']['cardStyle'];
+            $cardStyle['layout'] = $parity['layout'];
+            $cardStyle['mainAxisAlignment'] = 'spaceBetween';
+            $cardStyle['justifyContent'] = 'space-between';
+            $cardStyle['accessoryAlign'] = 'end';
+            $cardStyle['accessoryPlacement'] = 'trailing';
+            unset($cardStyle);
+        }
+        if (isset($control['component']['widgetTree']['properties']) && is_array($control['component']['widgetTree']['properties'])) {
+            $control['component']['widgetTree']['properties']['mainAxisAlignment'] = 'spaceBetween';
+            $control['component']['widgetTree']['properties']['crossAxisAlignment'] = 'center';
+            $control['component']['widgetTree']['properties']['width'] = 'expanded';
+        }
+        if (isset($control['rightAccessory']) && is_array($control['rightAccessory'])) {
+            $control['rightAccessory']['align'] = 'end';
+            $control['rightAccessory']['placement'] = 'trailing';
+        }
 
         $type = strtolower(str_replace(['_', '-'], '', (string) ($control['componentType'] ?? '')));
         if (in_array($type, ['switch', 'toggleswitch'], true)) {
@@ -1709,10 +1947,34 @@ class DeviceUiSchemaNormalizer
             $node['style']['gap'] = $parity['gap'];
             $node['style']['alignItems'] = 'center';
             $node['style']['crossAxisAlignment'] = 'center';
+            $node['style']['mainAxisAlignment'] = 'spaceBetween';
+            $node['style']['justifyContent'] = 'space-between';
+            $node['style']['width'] = 'expanded';
+            $node['style']['layout'] = $parity['layout'];
+            $node['style']['accessoryAlign'] = 'end';
+            $node['style']['accessoryPlacement'] = 'trailing';
             if (isset($node['properties']) && is_array($node['properties'])) {
                 $node['properties']['minHeight'] = $parity['minHeight'];
                 $node['properties']['gap'] = $parity['gap'];
                 $node['properties']['alignItems'] = 'center';
+                $node['properties']['mainAxisAlignment'] = 'spaceBetween';
+                $node['properties']['crossAxisAlignment'] = 'center';
+                $node['properties']['width'] = 'expanded';
+                $node['properties']['accessoryAlign'] = 'end';
+                if (isset($node['properties']['props']) && is_array($node['properties']['props'])) {
+                    if (!isset($node['properties']['props']['cardStyle']) || !is_array($node['properties']['props']['cardStyle'])) {
+                        $node['properties']['props']['cardStyle'] = [];
+                    }
+                    $node['properties']['props']['cardStyle']['layout'] = $parity['layout'];
+                    $node['properties']['props']['cardStyle']['mainAxisAlignment'] = 'spaceBetween';
+                    $node['properties']['props']['cardStyle']['justifyContent'] = 'space-between';
+                    $node['properties']['props']['cardStyle']['accessoryAlign'] = 'end';
+                    $node['properties']['props']['cardStyle']['accessoryPlacement'] = 'trailing';
+                }
+            }
+            if (isset($node['rightAccessory']) && is_array($node['rightAccessory'])) {
+                $node['rightAccessory']['align'] = 'end';
+                $node['rightAccessory']['placement'] = 'trailing';
             }
         }
         foreach (['children', 'body', 'items', 'nodes'] as $listKey) {
@@ -2144,6 +2406,220 @@ class DeviceUiSchemaNormalizer
         unset($cursor);
 
         return $schema;
+    }
+
+    /**
+     * apiControlGroup hard-fails when parameterCard / metaChip / theme.borders /
+     * theme.spacing tokens are absent. Fill only missing keys so Studio themes
+     * keep authored values and auto/bootstrap schemas render for every account.
+     */
+    private static function ensureApiControlGroupThemeTokens(array $schema): array
+    {
+        if (!isset($schema['theme']) || !is_array($schema['theme'])) {
+            $schema['theme'] = [];
+        }
+
+        $palette = self::resolveApiControlGroupPalette($schema['theme']);
+
+        if (!isset($schema['theme']['colors']) || !is_array($schema['theme']['colors'])) {
+            $schema['theme']['colors'] = [];
+        }
+        $colors =& $schema['theme']['colors'];
+        self::fillMissingThemeScalar($colors, 'background', $palette['background']);
+        self::fillMissingThemeScalar($colors, 'surface', $palette['card']);
+        self::fillMissingThemeScalar($colors, 'card', $palette['card']);
+        self::fillMissingThemeScalar($colors, 'text', $palette['text']);
+        self::fillMissingThemeScalar($colors, 'mutedText', $palette['mutedText']);
+        self::fillMissingThemeScalar($colors, 'accent', $palette['accent']);
+        self::fillMissingThemeScalar($colors, 'primary', $palette['accent']);
+        self::fillMissingThemeScalar($colors, 'border', $palette['border']);
+        unset($colors);
+
+        // Flat theme keys used by older Studio / Flutter readers.
+        self::fillMissingThemeScalar($schema['theme'], 'cardColor', $palette['card']);
+        self::fillMissingThemeScalar($schema['theme'], 'textColor', $palette['text']);
+        self::fillMissingThemeScalar($schema['theme'], 'mutedTextColor', $palette['mutedText']);
+        self::fillMissingThemeScalar($schema['theme'], 'accentColor', $palette['accent']);
+        self::fillMissingThemeScalar($schema['theme'], 'borderColor', $palette['border']);
+        self::fillMissingThemeScalar($schema['theme'], 'backgroundColor', $palette['background']);
+
+        if (!isset($schema['theme']['radius']) || !is_array($schema['theme']['radius'])) {
+            $schema['theme']['radius'] = [];
+        }
+        $radius =& $schema['theme']['radius'];
+        self::fillMissingThemeScalar($radius, 'card', 16);
+        self::fillMissingThemeScalar($radius, 'button', 14);
+        self::fillMissingThemeScalar($radius, 'pill', 999);
+        unset($radius);
+
+        if (!isset($schema['theme']['borders']) || !is_array($schema['theme']['borders'])) {
+            $schema['theme']['borders'] = [];
+        }
+        $borders =& $schema['theme']['borders'];
+        self::fillMissingThemeScalar($borders, 'size', 1);
+        self::fillMissingThemeScalar($borders, 'color', $palette['border']);
+        if (!isset($borders['card']) || !is_array($borders['card'])) {
+            $borders['card'] = [];
+        }
+        self::fillMissingThemeScalar($borders['card'], 'width', (int) ($borders['size'] ?? 1));
+        self::fillMissingThemeScalar($borders['card'], 'color', $palette['border']);
+        unset($borders);
+
+        if (!isset($schema['theme']['spacing']) || !is_array($schema['theme']['spacing'])) {
+            $schema['theme']['spacing'] = [];
+        }
+        $spacing =& $schema['theme']['spacing'];
+        self::fillMissingThemeScalar($spacing, 'cardPadding', 14);
+        self::fillMissingThemeScalar($spacing, 'pagePadding', 18);
+        self::fillMissingThemeScalar($spacing, 'cardGap', 14);
+        self::fillMissingThemeScalar($spacing, 'card', 14);
+        self::fillMissingThemeScalar($spacing, 'page', 18);
+        unset($spacing);
+
+        $parameterCardDefaults = self::buildApiControlGroupParameterCardDefaults($palette);
+        foreach ([
+            ['designSystem', 'componentStyles', 'parameterCard'],
+            ['extensions', 'universalUi', 'designSystem', 'componentStyles', 'parameterCard'],
+            ['extensions', 'serverDrivenUi', 'designSystem', 'componentStyles', 'parameterCard'],
+        ] as $path) {
+            $schema = self::ensureNestedParameterCardTokens($schema, $path, $parameterCardDefaults);
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $theme
+     * @return array{background:string,card:string,text:string,mutedText:string,accent:string,border:string}
+     */
+    private static function resolveApiControlGroupPalette(array $theme): array
+    {
+        $colors = (isset($theme['colors']) && is_array($theme['colors'])) ? $theme['colors'] : [];
+        $tokens = (isset($theme['tokens']) && is_array($theme['tokens'])) ? $theme['tokens'] : [];
+        $tokenColors = (isset($tokens['colors']) && is_array($tokens['colors'])) ? $tokens['colors'] : [];
+
+        $pick = static function (array $sources, array $keys, string $fallback): string {
+            foreach ($sources as $source) {
+                if (!is_array($source)) {
+                    continue;
+                }
+                foreach ($keys as $key) {
+                    if (!array_key_exists($key, $source)) {
+                        continue;
+                    }
+                    $value = trim((string) $source[$key]);
+                    if ($value !== '') {
+                        return $value;
+                    }
+                }
+            }
+
+            return $fallback;
+        };
+
+        return [
+            'background' => $pick([$colors, $tokenColors, $theme, $tokens], ['background', 'backgroundColor'], '#0B1220'),
+            'card' => $pick([$colors, $tokenColors, $theme, $tokens], ['card', 'surface', 'cardColor'], '#1E293B'),
+            'text' => $pick([$colors, $tokenColors, $theme, $tokens], ['text', 'textColor'], '#F8FAFC'),
+            'mutedText' => $pick([$colors, $tokenColors, $theme, $tokens], ['mutedText', 'textMuted', 'mutedTextColor'], '#94A3B8'),
+            'accent' => $pick([$colors, $tokenColors, $theme, $tokens], ['accent', 'primary', 'accentColor'], '#60A5FA'),
+            'border' => $pick([$colors, $tokenColors, $theme, $tokens], ['border', 'borderColor'], '#334155'),
+        ];
+    }
+
+    /**
+     * @param array{background:string,card:string,text:string,mutedText:string,accent:string,border:string} $palette
+     * @return array<string, mixed>
+     */
+    private static function buildApiControlGroupParameterCardDefaults(array $palette): array
+    {
+        return [
+            'backgroundColor' => $palette['card'],
+            'borderColor' => $palette['border'],
+            'borderWidth' => 1,
+            'borderRadius' => 16,
+            'padding' => 14,
+            'color' => $palette['text'],
+            'accentColor' => $palette['accent'],
+            'textColor' => $palette['text'],
+            'parts' => [
+                'label' => [
+                    'color' => $palette['mutedText'],
+                    'fontSize' => 10,
+                    'fontWeight' => 600,
+                ],
+                'value' => [
+                    'color' => $palette['text'],
+                    'fontSize' => 15,
+                    'fontWeight' => 600,
+                ],
+                'metaChip' => [
+                    'minWidth' => 40,
+                    'height' => 32,
+                    'paddingHorizontal' => 8,
+                    'gap' => 5,
+                    'shape' => 'pill',
+                    'fontSize' => 11,
+                    'fontWeight' => 600,
+                    'iconSize' => 14,
+                    'backgroundColor' => 'rgba(37,99,235,0.12)',
+                    'color' => $palette['accent'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @param array<int, string> $path
+     * @param array<string, mixed> $defaults
+     */
+    private static function ensureNestedParameterCardTokens(array $schema, array $path, array $defaults): array
+    {
+        $cursor =& $schema;
+        foreach ($path as $segment) {
+            if (!isset($cursor[$segment]) || !is_array($cursor[$segment])) {
+                $cursor[$segment] = [];
+            }
+            $cursor =& $cursor[$segment];
+        }
+
+        foreach (['backgroundColor', 'borderColor', 'borderWidth', 'borderRadius', 'padding', 'color', 'accentColor', 'textColor'] as $key) {
+            if (!array_key_exists($key, $defaults)) {
+                continue;
+            }
+            self::fillMissingThemeScalar($cursor, $key, $defaults[$key]);
+        }
+
+        if (!isset($cursor['parts']) || !is_array($cursor['parts'])) {
+            $cursor['parts'] = [];
+        }
+
+        $defaultParts = (isset($defaults['parts']) && is_array($defaults['parts'])) ? $defaults['parts'] : [];
+        foreach ($defaultParts as $partName => $partDefaults) {
+            if (!is_array($partDefaults)) {
+                continue;
+            }
+            if (!isset($cursor['parts'][$partName]) || !is_array($cursor['parts'][$partName])) {
+                $cursor['parts'][$partName] = [];
+            }
+            foreach ($partDefaults as $partKey => $partValue) {
+                self::fillMissingThemeScalar($cursor['parts'][$partName], $partKey, $partValue);
+            }
+        }
+        unset($cursor);
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $target
+     * @param mixed $value
+     */
+    private static function fillMissingThemeScalar(array &$target, string $key, $value): void
+    {
+        if (!array_key_exists($key, $target) || $target[$key] === null || $target[$key] === '') {
+            $target[$key] = $value;
+        }
     }
 
     private static function activeThemeMode(array $theme): string
@@ -6814,8 +7290,94 @@ class DeviceUiSchemaNormalizer
         $existing['visible'] = array_key_exists('visible', $existing)
             ? (bool) $existing['visible']
             : (bool) $visible;
+        // Preserve Hexa/Text mode contract when Studio already published it.
+        if (isset($existing['inputMode']) && is_array($existing['inputMode'])) {
+            $existing['inputMode'] = self::normalizeInputModeProps($existing['inputMode']);
+        }
 
         return $existing;
+    }
+
+    /**
+     * Hexa/Text mode for Send Data text fields.
+     * Flutter should render props.inputMode as radio/segmented mode and
+     * convert Text → hex before packing the send payload.
+     */
+    private static function normalizeInputModeProps($existing = null)
+    {
+        $mode = 'Hexa';
+        if (is_array($existing)) {
+            $raw = strtolower(trim((string) ($existing['value'] ?? 'Hexa')));
+            if ($raw === 'text') {
+                $mode = 'Text';
+            }
+        }
+
+        return [
+            'options' => ['Hexa', 'Text'],
+            'value' => $mode,
+            'encodeTextToHex' => true,
+            'convertOnSend' => true,
+        ];
+    }
+
+    private static function controlLooksLikeSendData(array $control)
+    {
+        $names = [
+            $control['parameterName'] ?? null,
+            $control['parameter'] ?? null,
+            $control['label'] ?? null,
+            $control['groupParameter'] ?? null,
+            $control['component']['props']['hintText'] ?? null,
+        ];
+        foreach ($names as $name) {
+            // Lowercase FIRST — [^a-z0-9] would otherwise strip uppercase A-Z ("Send Data" → "endata").
+            $key = preg_replace('/[^a-z0-9]+/', '', strtolower((string) $name));
+            if ($key === 'senddata') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function ensureSendDataInputModeContract(array $control)
+    {
+        if (!isset($control['component']) || !is_array($control['component'])) {
+            $control['component'] = [];
+        }
+        if (!isset($control['component']['props']) || !is_array($control['component']['props'])) {
+            $control['component']['props'] = [];
+        }
+
+        $existing = null;
+        if (isset($control['component']['props']['inputMode']) && is_array($control['component']['props']['inputMode'])) {
+            $existing = $control['component']['props']['inputMode'];
+        } elseif (isset($control['component']['props']['sendButton']['inputMode'])
+            && is_array($control['component']['props']['sendButton']['inputMode'])) {
+            $existing = $control['component']['props']['sendButton']['inputMode'];
+        }
+
+        $shouldPublish = self::controlLooksLikeSendData($control) || is_array($existing);
+        if (!$shouldPublish) {
+            $control['uiParts'] = ['textField', 'sendButton'];
+            $control['uiCount'] = isset($control['uiCount']) ? $control['uiCount'] : 2;
+            $control['relatedUiCount'] = isset($control['relatedUiCount']) ? $control['relatedUiCount'] : 3;
+
+            return $control;
+        }
+
+        $inputMode = self::normalizeInputModeProps($existing);
+        $control['component']['props']['inputMode'] = $inputMode;
+        if (!isset($control['component']['props']['sendButton']) || !is_array($control['component']['props']['sendButton'])) {
+            $control['component']['props']['sendButton'] = [];
+        }
+        $control['component']['props']['sendButton']['inputMode'] = $inputMode;
+        $control['uiParts'] = ['inputMode', 'textField', 'sendButton'];
+        $control['uiCount'] = 3;
+        $control['relatedUiCount'] = 4;
+
+        return $control;
     }
 
     private static function isGetStatusParameterName($name)
@@ -7548,7 +8110,6 @@ class DeviceUiSchemaNormalizer
                     // Apps reject the stub {visible,label} shape — always publish
                     // action.type=send + binding (same contract as Studio/PHP builders).
                     if ($writable) {
-                        $control['uiParts'] = ['textField', 'sendButton'];
                         $binding = trim((string) (isset($control['binding']) ? $control['binding'] : ''));
                         if ($binding === '') {
                             $binding = 'device.parameters.' . trim(preg_replace('/[^a-zA-Z0-9]+/', '_', $id), '_');
@@ -7562,9 +8123,10 @@ class DeviceUiSchemaNormalizer
                             $binding,
                             true
                         );
+                        $control = self::ensureSendDataInputModeContract($control);
                     } else {
                         $control['uiParts'] = ['textField'];
-                        unset($control['component']['props']['sendButton']);
+                        unset($control['component']['props']['sendButton'], $control['component']['props']['inputMode']);
                     }
                 } elseif ($wanted === 'powerButton') {
                     $control['rightAccessory'] = [
@@ -7643,7 +8205,7 @@ class DeviceUiSchemaNormalizer
                             $binding,
                             true
                         );
-                        $control['uiParts'] = ['textField', 'sendButton'];
+                        $control = self::ensureSendDataInputModeContract($control);
                     }
                 }
             }

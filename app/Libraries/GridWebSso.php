@@ -10,8 +10,14 @@ namespace App\Libraries;
 class GridWebSso
 {
     public const QUERY_PARAM = 'grid_sso';
-    /** Reusable until this time. Re-issued on every grid schema load. Not single-use: the WebView retries the URL. */
+    /**
+     * Reusable until expiry. Not single-use: the WebView retries the URL.
+     * Issued tokens are stable within ISSUE_STABILITY_SECONDS so get_grid
+     * contentHash / schema body do not churn on every poll (avoids SDUI remount loops).
+     */
     public const TTL_SECONDS = 604800;
+    /** Same signed token per user for this window (seconds). */
+    public const ISSUE_STABILITY_SECONDS = 300;
     public const ENTRY_PATH = 'app-web-entry/open';
 
     /**
@@ -366,7 +372,12 @@ class GridWebSso
             return '';
         }
 
-        $payload = $userId . '.' . (string) (time() + self::TTL_SECONDS) . '.' . bin2hex(random_bytes(8));
+        $window = max(1, (int) self::ISSUE_STABILITY_SECONDS);
+        $bucket = (int) (floor(time() / $window) * $window);
+        // Bucket both expiry and nonce — a per-second exp still flips the token every request.
+        $exp = $bucket + self::TTL_SECONDS;
+        $nonce = substr(hash_hmac('sha256', $userId . '|grid-sso|' . $bucket, self::resolveSecret()), 0, 16);
+        $payload = $userId . '.' . (string) $exp . '.' . $nonce;
         $sig = hash_hmac('sha256', $payload, self::resolveSecret(), true);
         return self::b64url($payload) . '.' . self::b64url($sig);
     }

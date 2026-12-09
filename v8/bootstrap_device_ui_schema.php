@@ -183,6 +183,12 @@ function efactor_ensure_device_ui_schema($modelno, $nodeId = '')
         return false;
     }
 
+    // First-time create can be heavy; give the request room before the app's ~20s client timeout.
+    if (function_exists('set_time_limit')) {
+        @set_time_limit(90);
+    }
+    @ini_set('max_execution_time', '90');
+
     $loaded = efactor_load_view_page_model_for_schema();
     if (empty($loaded['ok']) || empty($loaded['model'])) {
         $error = (string) ($loaded['error'] ?? 'View_page_model unavailable');
@@ -211,13 +217,24 @@ function efactor_ensure_device_ui_schema($modelno, $nodeId = '')
             $result = $model->autoPersistDeviceUiSchema($modelno, $nodeId);
             efactor_device_ui_schema_ensure_state(array('detail' => $result));
             if (!empty($result['saved']) || !empty($result['synced']) || !empty($result['created'])) {
-                efactor_device_ui_schema_ensure_state(array('ok' => true, 'error' => ''));
-                return true;
+                // Confirm the row is readable — soft success flags alone are not enough.
+                $persistedOk = method_exists($model, 'hasPersistedDeviceUiSchema')
+                    ? $model->hasPersistedDeviceUiSchema($modelno, $nodeId)
+                    : true;
+                if ($persistedOk) {
+                    efactor_device_ui_schema_ensure_state(array('ok' => true, 'error' => ''));
+                    return true;
+                }
             }
-            $persistError = trim((string) ($result['error'] ?? $result['reason'] ?? 'persist_failed'));
-            if ($persistError !== '') {
-                error_log('Device UI schema autoPersist soft-fail for ' . $modelno . ': ' . $persistError);
+            $persistError = trim((string) ($result['error'] ?? $result['reason'] ?? ''));
+            if ($persistError === '' && method_exists($model, 'getDeviceUiSaveError')) {
+                $persistError = trim((string) $model->getDeviceUiSaveError());
             }
+            if ($persistError === '') {
+                $persistError = 'persist_failed';
+            }
+            efactor_device_ui_schema_ensure_state(array('error' => $persistError));
+            error_log('Device UI schema autoPersist soft-fail for ' . $modelno . ': ' . $persistError);
         }
 
         if (method_exists($model, 'ensureDeviceUiSchema')) {

@@ -1059,34 +1059,41 @@ padding-left:20px;  /* Removes grey border lines */
 
 <!-- Enter Text -->  
                                       <?php elseif ($ui_type === 'Enter Text'): ?>
-    <div class="text-input-container">
+    <?php
+        $sendInputId = preg_replace('/[^a-zA-Z0-9_-]/', '_', (string) ($component['default_name'] ?? 'send_data'));
+        $hexaRadioId = 'hexa-mode-' . $sendInputId;
+        $textRadioId = 'text-mode-' . $sendInputId;
+        $modeGroupName = 'input-mode-' . $sendInputId;
+    ?>
+    <div class="text-input-container" data-send-input-mode="Hexa">
         <div class="mode-selection-wrapper">
             <div class="mdc-form-field">
                 <div class="mdc-radio">
-                    <input class="mdc-radio__native-control" type="radio" id="hexa-mode" name="input-mode" value="Hexa" checked>
+                    <input class="mdc-radio__native-control send-input-mode" type="radio" id="<?= esc($hexaRadioId); ?>" name="<?= esc($modeGroupName); ?>" value="Hexa" checked>
                     <div class="mdc-radio__background">
                         <div class="mdc-radio__outer-circle"></div>
                         <div class="mdc-radio__inner-circle"></div>
                     </div>
                 </div>
-                <label for="hexa-mode" class="mode-label hexa">Hexa</label>
+                <label for="<?= esc($hexaRadioId); ?>" class="mode-label hexa">Hexa</label>
 
                 <div class="mdc-radio">
-                    <input class="mdc-radio__native-control" type="radio" id="text-mode" name="input-mode" value="Text">
+                    <input class="mdc-radio__native-control send-input-mode" type="radio" id="<?= esc($textRadioId); ?>" name="<?= esc($modeGroupName); ?>" value="Text">
                     <div class="mdc-radio__background">
                         <div class="mdc-radio__outer-circle"></div>
                         <div class="mdc-radio__inner-circle"></div>
                     </div>
                 </div>
-                <label for="text-mode" class="mode-label">Text</label>
+                <label for="<?= esc($textRadioId); ?>" class="mode-label">Text</label>
             </div>
         </div>
         
         <div class="mdc-text-field mdc-text-field--outlined text-field-fullwidth">
             <input type="text" 
-                   class="mdc-text-field__input" 
+                   class="mdc-text-field__input send-data-input" 
                    id="<?= esc($component['default_name']); ?>" 
                    value="<?= isset($params[$component['default_name']]) ? esc($params[$component['default_name']]) : '00'; ?>"
+                   placeholder="Enter hex bytes (e.g. 18 or A1FF)"
                    <?= $component['ui_description'] === 'Read' ? 'disabled' : ''; ?>>
             <div class="mdc-notched-outline">
                 <div class="mdc-notched-outline__leading"></div>
@@ -1095,6 +1102,10 @@ padding-left:20px;  /* Removes grey border lines */
                 </div>
                 <div class="mdc-notched-outline__trailing"></div>
             </div>
+        </div>
+
+        <div class="send-hex-preview" style="margin-top: 6px; font-size: 0.75rem; color: #64748b; word-break: break-all; text-align: center;">
+            Hex to send: <span class="send-hex-preview-value">00</span>
         </div>
 
         <div class="button-container" style="margin-top: 15px; text-align: center;">
@@ -1471,6 +1482,7 @@ let interactionTimer = null;
     initializeColorPaletteBar();
     initializeDynamicActionButtons();
     initializeTextInputs();
+    initializeSendDataInputModes();
 
     // ADD THIS LINE HERE:
     // This triggers the data fetch immediately on page load
@@ -2042,7 +2054,115 @@ function updateConsoleWithDeviceData(data) {
             }, 2000);
         }
 
-       // Handle button clicks for STATUS and LOG
+function textToHexPayload(text) {
+    const encoder = (typeof TextEncoder !== 'undefined') ? new TextEncoder() : null;
+    let hex = '';
+    if (encoder) {
+        const bytes = encoder.encode(String(text));
+        for (let i = 0; i < bytes.length; i++) {
+            hex += bytes[i].toString(16).padStart(2, '0');
+        }
+    } else {
+        const value = String(text);
+        for (let i = 0; i < value.length; i++) {
+            hex += value.charCodeAt(i).toString(16).padStart(2, '0');
+        }
+    }
+    return hex.toUpperCase() || '00';
+}
+
+function normalizeHexPayload(raw) {
+    let hex = String(raw || '')
+        .trim()
+        .replace(/^0x/i, '')
+        .replace(/[\s:_-]+/g, '')
+        .toUpperCase();
+
+    if (!hex) {
+        return { ok: false, hex: '00', error: 'Enter a hex value first.' };
+    }
+    if (!/^[0-9A-F]+$/.test(hex)) {
+        return { ok: false, hex: '00', error: 'Hex mode only accepts 0-9 and A-F.' };
+    }
+    if (hex.length % 2 === 1) {
+        hex = '0' + hex;
+    }
+    return { ok: true, hex: hex, error: '' };
+}
+
+function resolveSendDataHex(container) {
+    const inputField = container
+        ? container.querySelector('.send-data-input, .mdc-text-field__input')
+        : document.querySelector('.send-data-input, .mdc-text-field__input');
+    const userValue = inputField ? String(inputField.value || '').trim() : '';
+    const selectedMode = container
+        ? (container.querySelector('.send-input-mode:checked') || {}).value
+        : (document.querySelector('.send-input-mode:checked') || {}).value;
+    const fallbackMode = (container && container.dataset) ? container.dataset.sendInputMode : 'Hexa';
+    const mode = String(selectedMode || fallbackMode || 'Hexa').toLowerCase();
+
+    if (!userValue) {
+        return { ok: false, mode: mode, userValue: userValue, hex: '00', error: 'Enter a value before sending.' };
+    }
+
+    if (mode === 'text') {
+        return {
+            ok: true,
+            mode: 'text',
+            userValue: userValue,
+            hex: textToHexPayload(userValue),
+            error: ''
+        };
+    }
+
+    const normalized = normalizeHexPayload(userValue);
+    return {
+        ok: normalized.ok,
+        mode: 'hexa',
+        userValue: userValue,
+        hex: normalized.hex,
+        error: normalized.error
+    };
+}
+
+function updateSendHexPreview(container) {
+    if (!container) return;
+    const preview = container.querySelector('.send-hex-preview-value');
+    if (!preview) return;
+    const resolved = resolveSendDataHex(container);
+    preview.textContent = resolved.hex || '00';
+    preview.style.color = resolved.ok ? '#0f766e' : '#b45309';
+}
+
+function initializeSendDataInputModes() {
+    document.querySelectorAll('.text-input-container').forEach((container) => {
+        const inputField = container.querySelector('.send-data-input, .mdc-text-field__input');
+        const radios = container.querySelectorAll('.send-input-mode');
+        if (!inputField || !radios.length) return;
+        if (container.dataset.sendModeBound === '1') {
+            updateSendHexPreview(container);
+            return;
+        }
+        container.dataset.sendModeBound = '1';
+
+        const syncModeUi = () => {
+            const selected = container.querySelector('.send-input-mode:checked');
+            const mode = selected ? selected.value : 'Hexa';
+            container.dataset.sendInputMode = mode;
+            inputField.placeholder = mode === 'Text'
+                ? 'Enter text (converted to hex on send)'
+                : 'Enter hex bytes (e.g. 18 or A1FF)';
+            updateSendHexPreview(container);
+        };
+
+        radios.forEach((radio) => {
+            radio.addEventListener('change', syncModeUi);
+        });
+        inputField.addEventListener('input', () => updateSendHexPreview(container));
+        syncModeUi();
+    });
+}
+
 // Handle button clicks for STATUS, LOG, and SEND DATA
 document.addEventListener('click', (e) => {
     const btn = e.target.closest('button');
@@ -2051,31 +2171,31 @@ document.addEventListener('click', (e) => {
     const text = btn.innerText.toUpperCase().trim();
     const isSendDataBtn = btn.classList.contains('btn-send-data');
 
-    // 1. SEND DATA Button (Captures the 24 from the input box)
+    // 1. SEND DATA Button — Hexa sends hex as-is; Text converts ASCII/UTF-8 to hex first
     if (isSendDataBtn) {
         e.preventDefault();
-        
-        // Find the input field near the button
-        const inputField = document.querySelector('.mdc-text-field__input');
-        let userValue = inputField ? inputField.value.trim() : "0"; 
 
-        // Convert the input value to a Hex string
-        // Example: If user types 24, it converts to '18'
-        let hexData = "00";
-        if (!isNaN(userValue) && userValue !== "") {
-            hexData = parseInt(userValue).toString(16).padStart(2, '0').toUpperCase();
+        const container = btn.closest('.text-input-container');
+        const resolved = resolveSendDataHex(container);
+        updateSendHexPreview(container);
+
+        if (!resolved.ok) {
+            alert(resolved.error || 'Invalid send data value.');
+            return;
         }
 
+        const hexData = resolved.hex;
         const data = {
             node_id: nodeid,
             device_id: nodeid,
             page_name: "Status",
             "Send Data": 1.0,
-            payload: `A1C0${hexData}0A` // Dynamically creates the payload
+            payload: `A1C0${hexData}0A`
         };
 
         console.log(`--- Sending Dynamic Payload ---`);
-        console.log(`Input Value: ${userValue} -> Hex: ${hexData}`);
+        console.log(`Mode: ${resolved.mode}`);
+        console.log(`Input Value: ${resolved.userValue} -> Hex: ${hexData}`);
         console.log(`Final Payload: ${data.payload}`);
         
         sendDataToServer(data, false); // false = stay in LOG mode

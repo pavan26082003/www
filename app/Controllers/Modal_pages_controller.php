@@ -298,6 +298,10 @@ class Modal_pages_controller extends Security_Controller {
             ));
         }
 
+        // Persist any legacy/product_api pages into vendorproduct_pages first so
+        // sequence_no updates apply to every page name in the submitted order.
+        $this->extractPages($user_id, $modelno, $modal_id);
+
         $reordered = ($this->Modal_pages_model)
             ? $this->Modal_pages_model->reorder_saved_pages($modal_id, $user_id, $pages)
             : false;
@@ -306,16 +310,65 @@ class Modal_pages_controller extends Security_Controller {
         );
 
         if ($reordered || !empty($savedPages)) {
-            return $this->response->setJSON(array(
+            $resolvedModelNo = trim((string) $modelno);
+            if ($resolvedModelNo === '' && $this->Modal_pages_model && method_exists($this->Modal_pages_model, 'resolveModelNoForVendorProduct')) {
+                $resolvedModelNo = (string) $this->Modal_pages_model->resolveModelNoForVendorProduct($modal_id);
+            }
+
+            if ($resolvedModelNo !== '') {
+                $linkingModel = $this->loadLinkingModel();
+                if ($linkingModel && method_exists($linkingModel, 'syncLinkingMappingToVendorPageSequence')) {
+                    $linkingModel->syncLinkingMappingToVendorPageSequence($resolvedModelNo, $modal_id, $user_id);
+                }
+            }
+
+            // Keep the exact submitted order as canonical; append any extras from DB.
+            $responsePages = $pages;
+            $seen = array();
+            foreach ($responsePages as $pageName) {
+                $seen[strtolower(trim((string) $pageName))] = true;
+            }
+            foreach ($savedPages as $savedPage) {
+                $key = strtolower(trim((string) $savedPage));
+                if ($key !== '' && empty($seen[$key])) {
+                    $responsePages[] = $savedPage;
+                    $seen[$key] = true;
+                }
+            }
+
+            $response = array(
                 'success' => true,
                 'message' => 'Page order saved successfully.',
-                'pages' => !empty($savedPages) ? $savedPages : $pages
-            ));
+                'pages' => $responsePages
+            );
+
+            if (function_exists('csrf_token') && function_exists('csrf_hash')) {
+                $response['csrfName'] = csrf_token();
+                $response['csrfHash'] = csrf_hash();
+            }
+
+            return $this->response->setJSON($response);
         }
 
         return $this->response->setJSON(array(
             'success' => false,
             'message' => 'Unable to save page order.'
         ));
+    }
+
+    private function loadLinkingModel()
+    {
+        $class = '\\App\\Models\\Modal_api_page_linking_model';
+        if (!class_exists($class, false)) {
+            foreach (array('Modal_api_page_linking_model.php', 'modal_api_page_linking_model.php') as $fileName) {
+                $modelFile = APPPATH . 'Models/' . $fileName;
+                if (is_file($modelFile)) {
+                    require_once $modelFile;
+                    break;
+                }
+            }
+        }
+
+        return class_exists($class, false) ? new $class() : null;
     }
 }
