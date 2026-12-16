@@ -1246,6 +1246,14 @@ body.vendor-guide-lock { overflow: hidden !important; }
 /* Dual-only linked component panel */
 .model-card.type-dual { background:linear-gradient(150deg,#edf4e9 0%,#fff 48%); border:1px solid #a8bca6; border-top:4px solid #54765a; }
 .model-card.type-dual .card-header { background:transparent; }
+.dual-components { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:12px; }
+.dual-component { min-width:0; padding:8px; border:1px solid #cbdcc9; border-radius:9px; background:#fff; overflow-wrap:anywhere; }
+.dual-component .info-row { flex-wrap:wrap; gap:4px 8px; }
+.dual-component .info-value { min-width:0; white-space:normal; }
+.dual-component { display:flex; flex-direction:column; }
+.dual-component-actions { margin-top:auto; padding-top:8px; }
+.dual-component-actions .btn-action { padding:8px 4px; gap:4px; font-size:11px; }
+.dual-component .dual-component-trigger { font:inherit; font-weight:inherit; color:inherit; background:none; border:0; padding:0; text-align:left; cursor:pointer; }
 .dual-link-panel { border:1px solid #cbdcc9; border-radius:13px; padding:10px; margin:8px 0 13px; background:#f3f8f1; }
 .dual-link-title { display:flex; align-items:center; justify-content:space-between; gap:6px; color:#365b3d; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.045em; margin-bottom:8px; }
 .dual-link-grid { display:grid; grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr); align-items:center; gap:3px; }
@@ -1269,7 +1277,118 @@ body.vendor-guide-lock { overflow: hidden !important; }
 #dual-component-details .dual-detail-head {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;}
 #dual-component-details h3 {font-size:18px;margin:0;overflow-wrap:anywhere;}
 #dual-component-details .dual-detail-value {text-align:right;overflow-wrap:anywhere;min-width:0;}
+
+/* Hover effects adapted from Uiverse.io by SachinKumar666.
+   Scoped to vendor model cards; existing layout and controls are retained. */
+#cards-container .model-card {
+    --vendor-hover-accent: #7c3aed;
+    --vendor-hover-rgb: 124, 58, 237;
+    isolation: isolate;
+    transition: transform .5s cubic-bezier(.16,1,.3,1), box-shadow .5s ease, border-color .3s ease;
+}
+#cards-container .model-card.type-dual {
+    --vendor-hover-accent: #54765a;
+    --vendor-hover-rgb: 84, 118, 90;
+}
+#cards-container .model-card > .card-header,
+#cards-container .model-card > .card-content,
+#cards-container .model-card > .card-footer { position: relative; z-index: 2; }
+#cards-container .model-card::before { z-index: 3; pointer-events: none; }
+#cards-container .model-card > .vendor-card-shine,
+#cards-container .model-card > .vendor-card-glow {
+    position: absolute; inset: 0; border-radius: inherit;
+    pointer-events: none; opacity: 0; transition: opacity .4s ease;
+}
+#cards-container .vendor-card-glow {
+    z-index: 0;
+    background: radial-gradient(ellipse at 50% 0%, rgba(var(--vendor-hover-rgb),.23), transparent 72%);
+}
+#cards-container .vendor-card-shine {
+    z-index: 3;
+    background: linear-gradient(120deg,transparent 40%,rgba(255,255,255,.55) 50%,transparent 60%);
+    background-size: 250% 100%; background-repeat: no-repeat;
+}
+#cards-container .model-card .card-icon,
+#cards-container .model-card .card-title,
+#cards-container .model-card .model-type-label,
+#cards-container .model-card .btn-action,
+#cards-container .model-card .dual-link-node { transition: transform .4s cubic-bezier(.16,1,.3,1), color .3s ease, box-shadow .3s ease; }
+@media (hover:hover) and (pointer:fine) {
+    #cards-container .model-card:hover {
+        transform: translateY(-10px);
+        border-color: rgba(var(--vendor-hover-rgb),.45);
+        box-shadow: 0 20px 32px -8px rgba(var(--vendor-hover-rgb),.25), 0 8px 15px -5px #0002;
+    }
+    #cards-container .model-card:hover > .vendor-card-glow { opacity: 1; }
+    #cards-container .model-card:hover > .vendor-card-shine { opacity: 1; animation: vendorCardShine 3s linear infinite; }
+    #cards-container .model-card:hover .card-icon { transform: translateY(-3px) scale(1.06); box-shadow: 0 8px 15px rgba(var(--vendor-hover-rgb),.22); }
+    #cards-container .model-card:hover .card-title { color: var(--vendor-hover-accent); transform: translateX(2px); }
+    #cards-container .model-card:hover .model-type-label { transform: scale(1.035); box-shadow: 0 3px 10px rgba(var(--vendor-hover-rgb),.15); }
+    #cards-container .model-card:hover .btn-action { box-shadow: 0 0 0 3px rgba(var(--vendor-hover-rgb),.15); }
+    #cards-container .model-card:hover .btn-action > .fa-cog { animation: vendorCardPulse 1.5s ease infinite; }
+    #cards-container .model-card .dual-link-node:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 5px 12px rgba(var(--vendor-hover-rgb),.18); }
+}
+@keyframes vendorCardShine { from { background-position: 150% 0; } to { background-position: -100% 0; } }
+@keyframes vendorCardPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.16); } }
+/* Avoid movement while interacting with the existing floating action menu. */
+#cards-container .model-card.active { transform: translateY(-10px); }
+@media (hover:none) { #cards-container .model-card.active { transform: none; } }
+#cards-container .model-card.active > .vendor-card-shine { animation: none; opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+    #cards-container .model-card, #cards-container .model-card * { animation: none !important; transition: none !important; }
+    #cards-container .model-card:hover, #cards-container .model-card:hover .card-icon,
+    #cards-container .model-card:hover .card-title, #cards-container .model-card:hover .model-type-label,
+    #cards-container .model-card .dual-link-node:hover { transform: none !important; }
+    #cards-container .model-card > .vendor-card-shine { display: none; }
+}
+
+
+/* Vendor model deletion dialog */
+#vendor-delete-dialog { width: min(440px, calc(100% - 32px)); max-height: 90vh; overflow: auto; margin: auto; padding: 28px; border: 1px solid var(--iot-border); border-radius: 24px; background: #fff; color: var(--iot-text); font-family: Poppins, sans-serif; box-shadow: 0 30px 80px #0004; }
+#vendor-delete-dialog::backdrop { background: rgba(27,30,43,.58); backdrop-filter: blur(5px); }
+#vendor-delete-dialog[open] { animation: slideUp .25s ease; }
+.vendor-delete-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:18px; }
+.vendor-delete-icon { width:54px; height:54px; border-radius:16px; display:grid; place-items:center; color:#b83c36; background:#fce9e7; font-size:23px; }
+.vendor-delete-close { border:0; background:transparent; color:var(--iot-muted); padding:10px; cursor:pointer; font-size:20px; }
+#vendor-delete-dialog h3 { font-size:23px; font-weight:700; color:var(--iot-graphite); margin:0 0 10px; }
+#vendor-delete-dialog p { font-size:13px; line-height:1.7; margin:0 0 14px; color:var(--iot-muted); overflow-wrap:anywhere; }
+.vendor-delete-details { background:var(--iot-bg); border:1px solid var(--iot-border); border-radius:14px; padding:14px; font-size:12px; line-height:1.8; }
+.vendor-delete-details ul { list-style:none; margin:8px 0 0; padding:0; }
+.vendor-delete-details li { display:flex; align-items:baseline; gap:9px; margin:5px 0; }
+.vendor-delete-details i { color:var(--iot-copper); }
+#vendor-delete-dialog .vendor-delete-warning { color:#b83c36; font-size:12px; margin:15px 0; }
+.vendor-delete-footer { display:flex; gap:10px; padding-top:16px; border-top:1px solid var(--iot-border); }
+.vendor-delete-footer button { flex:1; padding:12px 8px; border-radius:12px; font:600 13px Poppins,sans-serif; cursor:pointer; }
+.vendor-delete-cancel { background:white; border:1px solid var(--iot-border); color:var(--iot-graphite); }
+.vendor-delete-confirm { background:#b83c36; color:white; border:1px solid #b83c36; }
+.vendor-delete-confirm:hover { background:#972c27; }
+.vendor-delete-cancel:hover { background:var(--iot-bg); }
+#vendor-delete-dialog button:focus-visible { outline:3px solid var(--iot-copper); outline-offset:3px; }
+@media (max-width:480px) { #vendor-delete-dialog { padding:20px; } }
+@media (prefers-reduced-motion:reduce) { #vendor-delete-dialog[open] { animation:none; } }
 </style>
+<dialog id="vendor-delete-dialog" aria-labelledby="vendor-delete-title" aria-describedby="vendor-delete-description">
+    <div class="vendor-delete-head">
+        <span class="vendor-delete-icon"><i class="fas fa-trash-alt" aria-hidden="true"></i></span>
+        <form method="dialog"><button type="submit" value="cancel" class="vendor-delete-close" aria-label="Close">&times;</button></form>
+    </div>
+    <h3 id="vendor-delete-title">Delete Model?</h3>
+    <p id="vendor-delete-description">Are you sure you want to delete <strong id="vendor-delete-name"></strong>?</p>
+    <div class="vendor-delete-details">
+        <strong>The following data will be permanently deleted:</strong>
+        <ul>
+            <li><i class="fas fa-check-circle" aria-hidden="true"></i> Model information</li>
+            <li><i class="fas fa-check-circle" aria-hidden="true"></i> Related APIs (Legacy and V2)</li>
+            <li><i class="fas fa-check-circle" aria-hidden="true"></i> API frames and page-linking data</li>
+        </ul>
+    </div>
+    <p class="vendor-delete-warning"><i class="fas fa-exclamation-triangle" aria-hidden="true"></i> This action cannot be undone.</p>
+    <form method="dialog" class="vendor-delete-footer">
+        <button type="submit" value="cancel" class="vendor-delete-cancel" autofocus>Cancel</button>
+        <button type="submit" value="delete" class="vendor-delete-confirm"><i class="fas fa-trash-alt" aria-hidden="true"></i> Delete Model</button>
+    </form>
+</dialog>
+
 
 
 
@@ -1611,6 +1730,7 @@ $(document).ready(function () {
     let allData = [];
     let filteredData = [];
     let activeDropdownId = null;
+    let activeDropdownButton = null;
     let activeSearchQuery = '';
     let activeCategoryValue = '';
     let activeModelType = '';
@@ -1838,15 +1958,40 @@ $(document).ready(function () {
             const componentNode = slot => {
                 const model = components.find(c => Number(c.slot_no) === slot);
                 const name = model ? (model.modelname || model.modelno || 'Unnamed model') : 'Unavailable';
-                return `<button type="button" class="dual-link-node dual-component-trigger" data-parent-id="${escapeAttr(item.id)}" data-slot="${slot}" ${model ? '' : 'disabled'} title="${escapeAttr(name)}"><i class="fas fa-cube" aria-hidden="true"></i><small>Modal ${slot}</small><strong>${escapeHtml(name)}</strong></button>`;
+                const cached = model ? allData.find(entry => String(entry.id) === String(model.id)) || {} : {};
+                const fields = model ? [
+                    ['product', 'Product', model.category || cached.product_name],
+                    ['model_no', 'Model No', model.modelno || cached.model_no],
+                    ['version', 'Version', model.model_version || cached.version],
+                    ['batch', 'Batch', model.Batch || cached.batch]
+                ] : [];
+                return `
+                    <section class="dual-component">
+                        <h4 class="card-title">${model
+                            ? `<button type="button" class="dual-component-trigger" data-parent-id="${escapeAttr(item.id)}" data-slot="${slot}">Modal ${slot} · ${escapeHtml(name)}</button>`
+                            : `Modal ${slot} · Unavailable`}</h4>
+                        ${model ? `<div class="card-subtitle vendor-brand-line">
+                            <span class="brand-card-logo-wrap"><i class="fas fa-building brand-card-logo-fallback"></i></span>
+                            <span>${escapeHtml(model.brand || cached.brand_name || 'No Brand')}</span>
+                        </div>` : ''}
+                        ${fields.map(([field, label, value]) => `
+                            <div class="info-row field-${field}">
+                                <span class="info-label">${label}:</span>
+                                <span class="info-value">${escapeHtml(value ?? 'N/A')}</span>
+                            </div>`).join('')}
+                        ${cached.actions?.length ? `
+                            <div class="dual-component-actions">
+                                <button type="button" class="btn-action" aria-label="Actions for Modal ${slot}" onclick="toggleDropdown(${Number(model.id)}, this)">
+                                    <i class="fas fa-cog" aria-hidden="true"></i> Actions
+                                    <i class="fas fa-chevron-down" aria-hidden="true"></i>
+                                </button>
+                            </div>` : ''}
+                    </section>`;
             };
-            const componentHtml = typeKey === 'dual' ? `
-                <div class="dual-link-panel">
-                    <div class="dual-link-title"><span><i class="fas fa-link"></i> Linked models</span><span>${[1,2].filter(slot => components.some(c => Number(c.slot_no) === slot)).length}/2 linked</span></div>
-                    <div class="dual-link-grid">${componentNode(1)}<i class="fas fa-plus dual-link-plus" aria-hidden="true"></i>${componentNode(2)}</div>
-                </div>` : '';
             const card = `
                 <div class="model-card type-${typeKey}" data-model-type="${typeKey}" data-id="${escapeHtml(item.id)}" id="card-${item.id}">
+                    <div class="vendor-card-glow" aria-hidden="true"></div>
+                    <div class="vendor-card-shine" aria-hidden="true"></div>
                     <div class="card-header">
                         <div class="card-icon ${modelLogo ? 'has-model-logo' : ''}">
                             ${modelTopHtml}
@@ -1859,10 +2004,12 @@ $(document).ready(function () {
                         </div>
                     </div>
                     <div class="card-content">
-                        <div class="${typeKey === 'dual' ? 'dual-name-row' : ''}"><h3 class="card-title" title="${escapeAttr(item.model_name || 'N/A')}">
+                        <h3 class="card-title" title="${escapeAttr(item.model_name || 'N/A')}">
                             ${escapeHtml(item.model_name || 'N/A')}
-                        </h3>${componentHtml}</div>
-                        <div class="card-subtitle vendor-brand-line">
+                        </h3>
+                        ${typeKey === 'dual'
+                            ? `<div class="dual-components">${componentNode(1)}${componentNode(2)}</div>`
+                            : `<div class="card-subtitle vendor-brand-line">
                             <span class="brand-card-logo-wrap">${brandLogoHtml}</span>
                             <span>${escapeHtml(item.brand_name || 'No Brand')}</span>
                         </div>
@@ -1885,6 +2032,7 @@ $(document).ready(function () {
                             <span class="info-label"><i class="fas fa-layer-group"></i> Batch:</span>
                             <span class="info-value">${escapeHtml(item.batch || 'N/A')}</span>
                         </div>
+                        `}
                     </div>
                     <div class="card-footer">
                         <button class="btn-action" onclick="toggleDropdown(${item.id}, this)">
@@ -2145,7 +2293,7 @@ $(document).ready(function () {
     });
     // Toggle dropdown menu - REMOVED "Edit Model" option
     window.toggleDropdown = function(id, buttonElement) {
-        if (activeDropdownId === id) {
+        if (activeDropdownButton === buttonElement) {
             closeDropdown();
             return;
         }
@@ -2205,6 +2353,7 @@ $(document).ready(function () {
         }, 10);
         $card.addClass('active');
         activeDropdownId = id;
+        activeDropdownButton = buttonElement;
         // Handle scroll inside dropdown
         $menu.on('wheel', function(e) {
             const menu = this;
@@ -2246,12 +2395,11 @@ $(document).ready(function () {
     // Close dropdown
     window.closeDropdown = function() {
         if (activeDropdownId !== null) {
-            $('#dropdown-' + activeDropdownId).removeClass('show');
-            setTimeout(() => {
-                $('#dropdown-' + activeDropdownId).remove();
-            }, 150);
+            const $menu = $('#dropdown-' + activeDropdownId).removeClass('show').removeAttr('id');
+            setTimeout(() => $menu.remove(), 150);
             $('.model-card.active').removeClass('active');
             activeDropdownId = null;
+            activeDropdownButton = null;
         }
     };
     function isPointerInsideElement(element) {
@@ -2262,8 +2410,7 @@ $(document).ready(function () {
     function closeDropdownIfPointerOutside() {
         if (activeDropdownId === null) return;
         const menu = document.getElementById('dropdown-' + activeDropdownId);
-        const activeButton = document.querySelector('.model-card.active .btn-action');
-        if (isPointerInsideElement(menu) || isPointerInsideElement(activeButton)) {
+        if (isPointerInsideElement(menu) || isPointerInsideElement(activeDropdownButton)) {
             return;
         }
         closeDropdown();
@@ -2271,10 +2418,20 @@ $(document).ready(function () {
     window.deleteModel = function(id) {
         const item = allData.find(i => i.id == id);
         const modelName = item ? (item.model_name || item.model_no || 'this model') : 'this model';
-        if (!confirm('Are you sure you want to delete ' + modelName + '?')) {
-            return false;
-        }
+        const dialog = document.getElementById('vendor-delete-dialog');
+        if (dialog.open) return false;
+        document.getElementById('vendor-delete-name').textContent = modelName;
         closeDropdown();
+        dialog.returnValue = 'cancel';
+        dialog.addEventListener('close', function() {
+            if (dialog.returnValue === 'delete') {
+                executeModelDeletion(id);
+            }
+        }, {once: true});
+        dialog.showModal();
+        return false;
+    };
+    function executeModelDeletion(id) {
         showProcessing(true);
         $.ajax({
             url: '<?php echo get_uri("items/deletevendorproduct") ?>',
@@ -2299,7 +2456,7 @@ $(document).ready(function () {
             }
         });
         return false;
-    };
+    }
     // Apply filters
     function applyFiltersAndRender() {
         filteredData = allData.filter(item => {

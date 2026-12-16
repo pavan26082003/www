@@ -225,12 +225,33 @@ $routes->group('items', static function ($routes) {
 $routes->get('generated-form', 'Items::generatedForm');
 
 
+//16-12-26
+/*
+|--------------------------------------------------------------------------
+| ID Assignment — page only. Data goes through API/V1/ID_Assignment.
+|--------------------------------------------------------------------------
+*/
+if (is_file(APPPATH . 'Config/ID_Assignment_Routes.php')) {
+	require APPPATH . 'Config/ID_Assignment_Routes.php';
+}
 /*******22-10-26
  * 
  */
 if(is_file(APPPATH . 'Config/CustomerSupportRoutes.php')){
     require APPPATH . 'Config/CustomerSupportRoutes.php';
 }
+
+//16-12-26
+
+if (is_file(APPPATH . 'Config/SocialIntegration_Routes.php')) {
+    require APPPATH . 'Config/SocialIntegration_Routes.php';
+}
+
+// now
+if (is_file(APPPATH . 'Config/Social_Integration/SocialIntegration_Routes.php')) {
+    require APPPATH . 'Config/Social_Integration/SocialIntegration_Routes.php';
+}
+
 
 /**27-10-26 */
 
@@ -243,6 +264,13 @@ $routes->match(
 );
 
 
+
+/*12-12-26 */
+
+$routes->get(
+    'items/callConfirmDisplayFunction/(:segment)',
+    'Items::callConfirmDisplayFunction/$1'
+);
 /**19-11-26****** */
 
 
@@ -307,8 +335,6 @@ $routes->post('grid-chat/api/call/decline', 'DevicePushController::declineCall')
 $routes->post('grid_chat/api/call/decline', 'DevicePushController::declineCall');
 $routes->post('grid-chat/api/call/notify', 'DevicePushController::notifyCall');
 $routes->post('grid_chat/api/call/notify', 'DevicePushController::notifyCall');
-
-
 
 /***************************************************************/
 /*******22-10-26******** */
@@ -422,6 +448,11 @@ $routes->post('grid-chat/api/call/decline', 'DevicePushController::declineCall')
 $routes->post('grid_chat/api/call/decline', 'DevicePushController::declineCall');
 $routes->post('grid-chat/api/call/notify', 'DevicePushController::notifyCall');
 $routes->post('grid_chat/api/call/notify', 'DevicePushController::notifyCall');
+
+//16-12-26 IoT Dashboard
+$routes->get('iot-dashboard', 'IotDashboard::index');
+$routes->get('iot-dashboard/dual', 'IotDashboard::dual');
+$routes->match(['get', 'post'], 'iot-dashboard/api/(:segment)', 'IotDashboard::api/$1');
 
 
 /**27_10-26
@@ -631,6 +662,41 @@ $routes->match(['get', 'post'], 'items/list_data1vendor', 'vendor_controller::li
 $routes->post('items/savevendorproduct', 'vendor_controller::savevendorproduct');
 $routes->post('items/deletevendorproduct', 'vendor_controller::deletevendorproduct');
 
+
+//16-12-26
+
+$routes->get(
+    'items/brand',
+    'Brand_controller::brand'
+);
+
+$routes->get(
+    'items/modal_formbrand',
+    'Brand_controller::modal_formbrand'
+);
+
+$routes->post(
+    'items/savebrand',
+    'Brand_controller::savebrand'
+);
+
+$routes->get(
+    'items/modal_formbrand_edit/(:num)',
+    'Brand_controller::modal_formbrand_edit/$1'
+);
+
+$routes->post(
+    'items/savebrand_edit',
+    'Brand_controller::savebrand_edit'
+);
+
+
+
+
+
+
+
+
 /*************************************************************************/
 /****19-11-26brand and product
  * 
@@ -652,6 +718,14 @@ $routes->post('items/deletevendorproduct', 'vendor_controller::deletevendorprodu
 // $routes->post('items/savecat', 'Product_controller::savecat');
 // $routes->post('items/updatecat', 'Product_controller::updatecat');
 // $routes->post('items/deletecat', 'Product_controller::deletecat');
+
+
+//14-12-26
+
+
+// Load View APIs through the controller that supports dual-model components.
+$routes->match(['get', 'post'], 'items/list_data2', 'Viewapis_controller::list_data2');
+$routes->match(['get', 'post'], 'items/list_data2/(:num)', 'Viewapis_controller::list_data2/$1');
 
 
 // -----------------------------------------------------------------------------
@@ -683,6 +757,12 @@ $routes->get('items/model-table-converter/preview', 'Model_table_converter::prev
 $routes->post('items/model-table-converter/convert', 'Model_table_converter::convert');
 
 
+//15-12-26
+
+
+if (is_file(APPPATH . 'Config/SocialIntegration_Routes.php')) {
+    require APPPATH . 'Config/SocialIntegration_Routes.php';
+}
 
 /*
 |--------------------------------------------------------------------------
@@ -1027,14 +1107,7 @@ $routes->get(
 
 
 
-// IoT Dashboard builder
-// -----------------------------------------------------------------------------
-$routes->get('iot-dashboard', 'IotDashboard::index');
-$routes->match(['get', 'post'], 'iot-dashboard/api/(:segment)', 'IotDashboard::api/$1');
-
-
 $routes->post('items/remove_device_node', 'View_page_controller::remove_device_node');
-
 
 
 

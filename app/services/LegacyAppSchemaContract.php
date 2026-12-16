@@ -419,6 +419,13 @@ class LegacyAppSchemaContract
                             $commands[$cmdIndex]['ui_type'] = 'Button';
                             $commands[$cmdIndex]['no_of_bytes'] = 0;
                             $commands[$cmdIndex]['byte_start_position'] = 0;
+                            $commands[$cmdIndex]['value'] = '';
+                            if (!isset($commands[$cmdIndex]['asperui_value'])
+                                || $commands[$cmdIndex]['asperui_value'] === null
+                                || $commands[$cmdIndex]['asperui_value'] === ''
+                            ) {
+                                $commands[$cmdIndex]['asperui_value'] = '0';
+                            }
                             $commands[$cmdIndex]['local_control'] = 'enable';
                             $commands[$cmdIndex]['ui_description'] = 'Read/Write';
                         }
@@ -490,7 +497,9 @@ class LegacyAppSchemaContract
                 $commands[$index]['Field_description'] = 'Trigger';
                 $commands[$index]['default_name'] = 'Trigger';
                 $commands[$index]['ui_type'] = 'Auto Trigger with Timer';
-                $commands[$index]['value'] = '0';
+                // Zero-width on the wire; timer seed stays in asperui_value (not 0A).
+                $commands[$index]['value'] = '';
+                $commands[$index]['asperui_value'] = '0';
                 $commands[$index]['no_of_bytes'] = 0;
                 $commands[$index]['byte_start_position'] = 0;
                 $commands[$index]['local_control'] = 'enable';
@@ -501,7 +510,8 @@ class LegacyAppSchemaContract
         if (!$hasTrigger) {
             $commands[] = [
                 'default_name' => 'Trigger',
-                'value' => '0',
+                'value' => '',
+                'asperui_value' => '0',
                 'Field_description' => 'Trigger',
                 'no_of_bytes' => 0,
                 'byte_start_position' => 0,

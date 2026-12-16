@@ -5868,7 +5868,7 @@
         }
         var url = meta.url || '';
         if (url && (meta.openUrl || actionId === 'grid-open-professional-space' || actionId === 'grid-open-circle-connect')) {
-          openGridInAppBrowser(url, actionId === 'grid-open-circle-connect' ? 'Circle Connect' : 'Professional Space');
+          openGridInAppBrowser(url, actionId === 'grid-open-circle-connect' ? 'Grid-Chat' : 'Grid-one');
           return;
         }
         if (actionId) showToast('Grid action: ' + String(actionId).replace(/^grid-/, '').replace(/-/g, ' '));

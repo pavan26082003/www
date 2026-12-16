@@ -6,6 +6,12 @@ class IotDashboardModel
 {
     private $db;
 
+    /** @var array<int, array<int, array<string, mixed>>> */
+    private $profileDeviceListCache = array();
+
+    /** @var array<int, array{phone: string, email: string}> */
+    private $profileContactCache = array();
+
     public function __construct()
     {
         date_default_timezone_set('Asia/Kolkata');
@@ -23,17 +29,141 @@ class IotDashboardModel
         $params = array();
 
         if (!$isAdmin) {
-            $where    = 'WHERE p.user_id = ?';
-            $params[] = $userId;
+            $match  = $this->profileOwnershipClause('p', $userId);
+            $where  = 'WHERE ' . $match['sql'];
+            $params = $match['params'];
         }
 
         return $this->getDevicesByWhere($where, $params);
     }
 
     /**
+     * Products for this login: user_id, or unassigned rows that match the profile phone/email.
+     * Several live rows store the literal string "NULL" in user_id and are owned by phone.
+     *
+     * @return array{sql: string, params: array<int, string>}
+     */
+    private function profileOwnershipClause(string $alias, int $userId): array
+    {
+        $profile = $this->profileContact($userId);
+        $sql = '(CAST(' . $alias . '.user_id AS CHAR) = ?';
+        $params = array((string) $userId);
+
+        $contact = array();
+        if ($profile['phone'] !== '') {
+            $contact[] = $alias . '.phone = ?';
+            $params[] = $profile['phone'];
+        }
+        if ($profile['email'] !== '') {
+            $contact[] = 'LOWER(TRIM(' . $alias . '.email)) = ?';
+            $params[] = strtolower($profile['email']);
+        }
+
+        if ($contact !== array()) {
+            $sql .= ' OR (
+                (' . $alias . '.user_id IS NULL
+                    OR TRIM(CAST(' . $alias . '.user_id AS CHAR)) = \'\'
+                    OR UPPER(TRIM(CAST(' . $alias . '.user_id AS CHAR))) IN (\'NULL\', \'UNDEFINED\'))
+                AND (' . implode(' OR ', $contact) . ')
+            )';
+        }
+
+        $sql .= ')';
+
+        return array(
+            'sql' => $sql,
+            'params' => $params,
+        );
+    }
+
+    /**
+     * @return array{phone: string, email: string}
+     */
+    private function profileContact(int $userId): array
+    {
+        if (isset($this->profileContactCache[$userId])) {
+            return $this->profileContactCache[$userId];
+        }
+
+        $contact = array('phone' => '', 'email' => '');
+        if ($userId <= 0) {
+            $this->profileContactCache[$userId] = $contact;
+            return $contact;
+        }
+
+        try {
+            $select = array();
+            if ($this->db->fieldExists('phone', 'users')) {
+                $select[] = 'phone';
+            }
+            if ($this->db->fieldExists('email', 'users')) {
+                $select[] = 'email';
+            }
+            if ($select !== array()) {
+                $row = $this->db->table('users')
+                    ->select(implode(', ', $select))
+                    ->where('id', $userId)
+                    ->get()
+                    ->getRowArray();
+                $contact['phone'] = trim((string) ($row['phone'] ?? ''));
+                $contact['email'] = trim((string) ($row['email'] ?? ''));
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'IoT profileContact: ' . $e->getMessage());
+        }
+
+        $this->profileContactCache[$userId] = $contact;
+
+        return $contact;
+    }
+
+    /**
+     * @param array<int, string> $params
+     */
+    private function interpolateSql(string $sql, array $params): string
+    {
+        foreach ($params as $param) {
+            $sql = preg_replace('/\?/', $this->db->escape($param), $sql, 1);
+        }
+
+        return $sql;
+    }
+
+    /**
      * Device list with live node power/online merged from getAllNodesStatus.
      */
     public function getDevicesWithLiveStatus(int $userId, bool $isAdmin = false, string $accessToken = ''): array
+    {
+        if ($userId > 0 && isset($this->profileDeviceListCache[$userId])) {
+            return $this->profileDeviceListCache[$userId];
+        }
+
+        $localDevices = $this->attachDualModels($this->localDevicesWithLiveStatus($userId, $isAdmin, $accessToken));
+        $remoteNodes = $this->fetchProfileNodesFromNewApi($userId, $accessToken, $localDevices);
+        if ($remoteNodes === array()) {
+            if ($userId > 0) {
+                $this->profileDeviceListCache[$userId] = $localDevices;
+            }
+            return $localDevices;
+        }
+
+        $devices = $this->devicesFromRemoteNodes($remoteNodes, $userId);
+        $devices = (new \App\Libraries\IotSduiSchemaBuilder())->hydrateDevices($devices, $this->getPublicApiBaseUrl());
+        $devices = $this->mergeLocalDualDevices($devices, $localDevices);
+        $devices = $this->attachDualModels($devices);
+        $devices = $this->sortDevicesOnlineFirst($devices);
+        if ($userId > 0) {
+            $this->profileDeviceListCache[$userId] = $devices;
+        }
+
+        return $devices;
+    }
+
+    /**
+     * Previous dashboard list: efactorproduct rows plus local live status.
+     * Used when getAllNodesStatus cannot be reached for this profile.
+     */
+    private function localDevicesWithLiveStatus(int $userId, bool $isAdmin = false, string $accessToken = ''): array
     {
         $devices = $this->getDevicesForUser($userId, $isAdmin);
         if ($devices === array()) {
@@ -58,6 +188,645 @@ class IotDashboardModel
         return (new \App\Libraries\IotSduiSchemaBuilder())->hydrateDevices($devices, $this->getPublicApiBaseUrl());
     }
 
+    /**
+     * Profile tokens to try against newapi getAllNodesStatus.
+     * The raw token is sent. A Bearer prefix makes this API return an empty list.
+     * Expired JWTs are included because newapi matches the stored token string.
+     *
+     * @param array<int, array<string, mixed>> $localDevices
+     * @return array<int, string>
+     */
+    private function profileNodesApiTokens(int $userId, string $preferred, array $localDevices): array
+    {
+        $tokens = array();
+        $add = function (string $token) use (&$tokens): void {
+            $token = trim($token);
+            if ($token === '' || $this->isPlaceholderToken($token)) {
+                return;
+            }
+            if (!in_array($token, $tokens, true)) {
+                $tokens[] = $token;
+            }
+        };
+
+        $add($this->fetchAccessTokenFromUsersRaw($userId));
+        $add($preferred);
+        $add($this->fetchRawProductAccessToken($userId));
+        $add($this->pickAccessTokenFromDevices($localDevices, false));
+
+        return $tokens;
+    }
+
+    /**
+     * Newest product token for this profile, including expired JWTs.
+     */
+    private function fetchRawProductAccessToken(int $userId): string
+    {
+        if ($userId <= 0) {
+            return '';
+        }
+
+        try {
+            $row = $this->db->query("
+                SELECT access_token
+                FROM efactorproduct
+                WHERE user_id = ?
+                  AND access_token IS NOT NULL
+                  AND TRIM(access_token) != ''
+                  AND UPPER(TRIM(access_token)) NOT IN ('NULL', 'UNDEFINED')
+                ORDER BY id DESC
+                LIMIT 1
+            ", array($userId))->getRowArray();
+            $token = trim((string) ($row['access_token'] ?? ''));
+            if ($token !== '' && !$this->isPlaceholderToken($token)) {
+                return $token;
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'IoT fetchRawProductAccessToken: ' . $e->getMessage());
+        }
+
+        return '';
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $localDevices
+     * @return array<int, array<string, mixed>>
+     */
+    private function fetchProfileNodesFromNewApi(int $userId, string $accessToken, array $localDevices): array
+    {
+        foreach ($this->profileNodesApiTokens($userId, $accessToken, $localDevices) as $token) {
+            $payload = $this->fetchNewApiAllNodesStatus($token);
+            if (!is_array($payload)) {
+                continue;
+            }
+            $nodes = $payload['all_nodes'] ?? null;
+            if (is_array($nodes) && $nodes !== array()) {
+                return $nodes;
+            }
+        }
+
+        return array();
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function fetchNewApiAllNodesStatus(string $accessToken): ?array
+    {
+        $accessToken = trim($accessToken);
+        if ($accessToken === '') {
+            return null;
+        }
+
+        $url = 'https://efactor.tech/v8/newapi.php?action=getAllNodesStatus';
+        $headerLines = array(
+            'Accept: application/json',
+            'Authorization: ' . $accessToken,
+            'User-Agent:',
+        );
+
+        try {
+            if (function_exists('curl_init')) {
+                $ch = curl_init($url);
+                if ($ch !== false) {
+                    $curlOptions = array(
+                        CURLOPT_RETURNTRANSFER => true,
+                        CURLOPT_HTTPHEADER => $headerLines,
+                        CURLOPT_TIMEOUT => 25,
+                        CURLOPT_CONNECTTIMEOUT => 8,
+                        CURLOPT_USERAGENT => '',
+                        CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
+                    );
+                    $caFile = $this->resolveCaBundlePath();
+                    if ($caFile !== '') {
+                        $curlOptions[CURLOPT_CAINFO] = $caFile;
+                    }
+                    curl_setopt_array($ch, $curlOptions);
+                    $raw = curl_exec($ch);
+                    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                    curl_close($ch);
+                    if (is_string($raw) && $raw !== '' && $status >= 200 && $status < 300) {
+                        $body = json_decode($raw, true);
+                        $accepted = $this->acceptNewApiNodesPayload($body, $accessToken);
+                        if (is_array($accepted)) {
+                            return $accepted;
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'IoT newapi getAllNodesStatus curl failed: ' . $e->getMessage());
+        }
+
+        $onServer = $this->fetchNewApiByCurl(
+            'http://127.0.0.1/v8/newapi.php?action=getAllNodesStatus',
+            $accessToken,
+            array('Host: efactor.tech'),
+            5
+        );
+        if (is_array($onServer)) {
+            return $onServer;
+        }
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            $viaWindows = $this->fetchNewApiViaPowerShell($accessToken);
+            if (is_array($viaWindows)) {
+                return $viaWindows;
+            }
+        }
+
+        $ssl = array(
+            'verify_peer' => true,
+            'verify_peer_name' => true,
+        );
+        $caFile = $this->resolveCaBundlePath();
+        if ($caFile !== '') {
+            $ssl['cafile'] = $caFile;
+        }
+        $context = stream_context_create(array(
+            'http' => array(
+                'method' => 'GET',
+                'timeout' => 25,
+                'header' => implode("\r\n", $headerLines) . "\r\n",
+                'ignore_errors' => true,
+                'user_agent' => '',
+            ),
+            'ssl' => $ssl,
+        ));
+        $raw = @file_get_contents($url, false, $context);
+        if (!is_string($raw) || $raw === '') {
+            log_message('error', 'IoT newapi getAllNodesStatus unreachable for profile.');
+            return null;
+        }
+
+        $body = json_decode($raw, true);
+        $accepted = $this->acceptNewApiNodesPayload($body, $accessToken);
+        if (is_array($accepted)) {
+            return $accepted;
+        }
+
+        return $this->fetchNewApiViaPowerShell($accessToken);
+    }
+
+    /**
+     * @param array<int, string> $extraHeaders
+     * @return array<string, mixed>|null
+     */
+    private function fetchNewApiByCurl(string $url, string $accessToken, array $extraHeaders = array(), int $timeout = 25): ?array
+    {
+        if (!function_exists('curl_init') || $accessToken === '') {
+            return null;
+        }
+
+        $ch = curl_init($url);
+        if ($ch === false) {
+            return null;
+        }
+
+        $options = array(
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => array_merge(array(
+                'Accept: application/json',
+                'Authorization: ' . $accessToken,
+            ), $extraHeaders),
+            CURLOPT_TIMEOUT => $timeout,
+            CURLOPT_CONNECTTIMEOUT => min(4, $timeout),
+            CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
+        );
+        if (stripos($url, 'https://') === 0) {
+            $caFile = $this->resolveCaBundlePath();
+            if ($caFile !== '') {
+                $options[CURLOPT_CAINFO] = $caFile;
+            }
+        }
+        curl_setopt_array($ch, $options);
+        $raw = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if (!is_string($raw) || $raw === '' || $status < 200 || $status >= 300) {
+            return null;
+        }
+
+        return $this->acceptNewApiNodesPayload(json_decode($raw, true), $accessToken);
+    }
+
+    /**
+     * Keep a payload only when this profile token was actually applied.
+     * A hostname echo with an empty node list means the Authorization header was dropped.
+     *
+     * @param mixed $body
+     * @return array<string, mixed>|null
+     */
+    private function acceptNewApiNodesPayload($body, string $accessToken): ?array
+    {
+        if (!is_array($body) || !array_key_exists('all_nodes', $body) || !is_array($body['all_nodes'])) {
+            return null;
+        }
+        if ($body['all_nodes'] !== array()) {
+            return $body;
+        }
+
+        $echo = trim((string) ($body['token'] ?? ''));
+        if ($echo !== '' && hash_equals($accessToken, $echo)) {
+            return $body;
+        }
+
+        return null;
+    }
+
+    /**
+     * Windows fallback. PHP cURL on this machine can lose the Authorization header
+     * at the remote server; .NET HttpWebRequest delivers the same header.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function fetchNewApiViaPowerShell(string $accessToken): ?array
+    {
+        if (DIRECTORY_SEPARATOR !== '\\' || $accessToken === '') {
+            return null;
+        }
+
+        $scriptPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'iot_nodes_status.ps1';
+        if (!is_file($scriptPath)) {
+            $scriptBody = implode("\n", array(
+                '$tok = [Console]::In.ReadToEnd().Trim()',
+                '$url = \'https://efactor.tech/v8/newapi.php?action=getAllNodesStatus\'',
+                '$req = [System.Net.HttpWebRequest]::Create($url)',
+                '$req.Method = \'GET\'',
+                '$req.Timeout = 30000',
+                '$req.Headers.Add(\'Authorization\', $tok)',
+                '$res = $req.GetResponse()',
+                '$reader = New-Object System.IO.StreamReader($res.GetResponseStream())',
+                '[Console]::Out.Write($reader.ReadToEnd())',
+            ));
+            file_put_contents($scriptPath, $scriptBody);
+        }
+        $command = 'powershell.exe -NoProfile -NonInteractive -File ' . escapeshellarg($scriptPath);
+        $descriptors = array(
+            0 => array('pipe', 'r'),
+            1 => array('pipe', 'w'),
+            2 => array('pipe', 'w'),
+        );
+        $pipes = array();
+        $process = proc_open($command, $descriptors, $pipes);
+        if (!is_resource($process)) {
+            return null;
+        }
+
+        fwrite($pipes[0], $accessToken);
+        fclose($pipes[0]);
+        $raw = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($process);
+
+        if (!is_string($raw) || $raw === '') {
+            return null;
+        }
+        $body = json_decode($raw, true);
+
+        return $this->acceptNewApiNodesPayload($body, $accessToken);
+    }
+
+    /**
+     * CA bundle for this PHP build. Local AMPPS does not set curl.cainfo.
+     */
+    private function resolveCaBundlePath(): string
+    {
+        foreach (array((string) ini_get('curl.cainfo'), (string) ini_get('openssl.cafile')) as $configured) {
+            $configured = trim($configured);
+            if ($configured !== '' && is_file($configured)) {
+                return $configured;
+            }
+        }
+
+        $candidates = array();
+        if (defined('PHP_BINARY')) {
+            $candidates[] = dirname(PHP_BINARY) . DIRECTORY_SEPARATOR . 'extras' . DIRECTORY_SEPARATOR . 'ssl' . DIRECTORY_SEPARATOR . 'cacert.pem';
+        }
+        $candidates[] = 'C:\\Program Files\\Ampps\\php82\\extras\\ssl\\cacert.pem';
+        foreach ($candidates as $path) {
+            if (is_file($path)) {
+                return $path;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Turn getAllNodesStatus nodes into dashboard cards.
+     * Names, brand, and model image stay on the efactorproduct row when one exists.
+     *
+     * @param array<int, array<string, mixed>> $allNodes
+     * @return array<int, array<string, mixed>>
+     */
+    private function devicesFromRemoteNodes(array $allNodes, int $userId): array
+    {
+        $flat = array();
+        $nodeIds = array();
+        foreach ($allNodes as $node) {
+            if (!is_array($node)) {
+                continue;
+            }
+            $parentId = trim((string) ($node['node_id'] ?? ''));
+            $online = $this->remoteNodeIsOnline($node);
+            $children = isset($node['devices']) && is_array($node['devices']) ? $node['devices'] : array();
+            if ($children === array() && $parentId !== '') {
+                $children = array(array('id' => $parentId, 'power' => false, 'name' => ''));
+            }
+            foreach ($children as $child) {
+                if (!is_array($child)) {
+                    continue;
+                }
+                $nodeId = trim((string) ($child['id'] ?? $parentId));
+                if ($nodeId === '') {
+                    continue;
+                }
+                $key = strtolower($nodeId);
+                if (isset($flat[$key])) {
+                    continue;
+                }
+                $flat[$key] = array(
+                    'node_id' => $nodeId,
+                    'name' => trim((string) ($child['name'] ?? '')),
+                    'power' => \App\Libraries\IotDeviceNormalizer::isPowerOn($child['power'] ?? null),
+                    'online' => $online,
+                );
+                $nodeIds[] = $nodeId;
+            }
+        }
+
+        $catalog = $this->catalogDevicesByNodeId($nodeIds, $userId);
+        $apiBase = $this->getPublicApiBaseUrl();
+        $devices = array();
+        foreach ($flat as $key => $live) {
+            $device = $catalog[$key] ?? null;
+            if (!is_array($device)) {
+                $label = $live['name'] !== '' ? $live['name'] : 'Device';
+                $device = \App\Libraries\IotDeviceNormalizer::fromRow(array(
+                    'id' => $live['node_id'],
+                    'node_id' => $live['node_id'],
+                    'user_id' => $userId,
+                    'name' => $label,
+                    'device_type' => $label,
+                    'internet' => $live['online'] ? 'true' : 'false',
+                    'power' => $live['power'] ? 'true' : 'false',
+                ), $apiBase);
+            } elseif ($this->deviceLabel($device) === '' && $live['name'] !== '') {
+                $device['product_name'] = $live['name'];
+                $device['name'] = $live['name'];
+            }
+
+            $device['node_id'] = $live['node_id'];
+            $device['online'] = $live['online'];
+            $device['status'] = $live['online'] ? 'Online' : 'Offline';
+            $device['power'] = $live['power'];
+            $device['powerOn'] = $live['power'];
+            $devices[] = $device;
+        }
+
+        return $devices;
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     */
+    private function remoteNodeIsOnline(array $node): bool
+    {
+        $connected = $node['status']['connectivity']['connected'] ?? 'false';
+        return \App\Libraries\IotDeviceNormalizer::isOnline($connected);
+    }
+
+    /**
+     * @param array<string, mixed> $device
+     */
+    private function deviceLabel(array $device): string
+    {
+        foreach (array('product_name', 'productName', 'name') as $key) {
+            $value = trim((string) ($device[$key] ?? ''));
+            if ($value !== '' && strtoupper($value) !== 'NULL') {
+                return $value;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Dashboard catalogue (brand, model, model image) keyed by node id.
+     * This profile's efactorproduct row wins when the same node exists more than once.
+     *
+     * @param array<int, string> $nodeIds
+     * @return array<string, array<string, mixed>>
+     */
+    private function catalogDevicesByNodeId(array $nodeIds, int $userId): array
+    {
+        $nodeIds = array_values(array_unique(array_filter(array_map(static function ($nodeId): string {
+            return trim((string) $nodeId);
+        }, $nodeIds), static function (string $nodeId): bool {
+            return $nodeId !== '';
+        })));
+        if ($nodeIds === array()) {
+            return array();
+        }
+
+        $byNode = array();
+        foreach (array_chunk($nodeIds, 80) as $chunk) {
+            $placeholders = implode(',', array_fill(0, count($chunk), '?'));
+            $rows = $this->getDevicesByWhere('WHERE p.node_id IN (' . $placeholders . ')', $chunk);
+            foreach ($rows as $device) {
+                if (!is_array($device)) {
+                    continue;
+                }
+                $key = strtolower(trim((string) ($device['node_id'] ?? '')));
+                if ($key === '') {
+                    continue;
+                }
+                $existing = $byNode[$key] ?? null;
+                if (!is_array($existing)) {
+                    $byNode[$key] = $device;
+                    continue;
+                }
+                $existingUser = (int) ($existing['user_id'] ?? 0);
+                $rowUser = (int) ($device['user_id'] ?? 0);
+                if ($userId > 0 && $rowUser === $userId && $existingUser !== $userId) {
+                    $byNode[$key] = $device;
+                }
+            }
+        }
+
+        return $byNode;
+    }
+
+    /**
+     * Keep a locally stored dual-model device when live node status does not list it.
+     *
+     * @param array<int, array<string, mixed>> $remoteDevices
+     * @param array<int, array<string, mixed>> $localDevices
+     * @return array<int, array<string, mixed>>
+     */
+    private function mergeLocalDualDevices(array $remoteDevices, array $localDevices): array
+    {
+        $seen = array();
+        foreach ($remoteDevices as $device) {
+            if (!is_array($device)) {
+                continue;
+            }
+            $key = strtolower(trim((string) ($device['node_id'] ?? '')));
+            if ($key !== '') {
+                $seen[$key] = true;
+            }
+        }
+
+        foreach ($localDevices as $device) {
+            if (!is_array($device) || empty($device['is_dual'])) {
+                continue;
+            }
+            $key = strtolower(trim((string) ($device['node_id'] ?? '')));
+            if ($key === '' || isset($seen[$key])) {
+                continue;
+            }
+            $remoteDevices[] = $device;
+            $seen[$key] = true;
+        }
+
+        return $remoteDevices;
+    }
+
+    /**
+     * @param array<int, mixed> $devices
+     * @return array<int, mixed>
+     */
+    public function attachDualModels(array $devices): array
+    {
+        $mysqli = $this->getMysqliConnection();
+        if (!$mysqli instanceof \mysqli) {
+            return $devices;
+        }
+
+        try {
+            return \App\Libraries\IotDualModelResolver::attach($mysqli, $devices);
+        } catch (\Throwable $e) {
+            log_message('error', 'IoT dual model attach failed: ' . $e->getMessage());
+            return $devices;
+        }
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $devices
+     * @return array<string, mixed>|null
+     */
+    public function findDeviceByNodeId(array $devices, string $nodeId): ?array
+    {
+        $nodeId = trim($nodeId);
+        if ($nodeId === '') {
+            return null;
+        }
+
+        $wanted = array(strtolower($nodeId));
+        $plain = preg_replace('/^socket_/i', '', $nodeId);
+        if (is_string($plain) && $plain !== '') {
+            $wanted[] = strtolower($plain);
+        }
+        if (stripos($nodeId, 'socket_') !== 0) {
+            $wanted[] = strtolower('socket_' . $nodeId);
+        }
+        $wanted = array_values(array_unique($wanted));
+
+        foreach ($devices as $device) {
+            if (!is_array($device)) {
+                continue;
+            }
+            $id = strtolower(trim((string) ($device['node_id'] ?? '')));
+            if ($id === '') {
+                continue;
+            }
+            $plainId = strtolower((string) preg_replace('/^socket_/i', '', $id));
+            if (in_array($id, $wanted, true) || ($plainId !== '' && in_array($plainId, $wanted, true))) {
+                return $device;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Dashboard cards for the normal models linked inside one dual device.
+     * Online and power stay on the parent node. A click opens that model's UI.
+     *
+     * @param array<string, mixed> $parent
+     * @return array<int, array<string, mixed>>
+     */
+    public function buildDualComponentCards(array $parent): array
+    {
+        $components = isset($parent['dual_components']) && is_array($parent['dual_components'])
+            ? $parent['dual_components']
+            : array();
+        $nodeId = trim((string) ($parent['node_id'] ?? ''));
+        $online = !empty($parent['online']);
+        $power = !empty($parent['powerOn']) || !empty($parent['power']);
+        $parentBrand = trim((string) ($parent['brand_name'] ?? $parent['brandName'] ?? ''));
+        $parentLogo = trim((string) ($parent['brand_logo'] ?? $parent['brandLogo'] ?? ''));
+        $cards = array();
+
+        foreach ($components as $component) {
+            if (!is_array($component)) {
+                continue;
+            }
+            $componentId = (int) ($component['id'] ?? 0);
+            if ($componentId <= 0) {
+                continue;
+            }
+            $modelName = trim((string) ($component['model_name'] ?? ''));
+            $modelNumber = trim((string) ($component['model_number'] ?? ''));
+            $modelNo = $modelNumber !== '' ? $modelNumber : $modelName;
+            $label = $modelName !== '' ? $modelName : ($modelNo !== '' ? $modelNo : 'Device');
+            $brand = trim((string) ($component['brand'] ?? ''));
+            if ($brand === '') {
+                $brand = $parentBrand !== '' ? $parentBrand : 'Efactor';
+            }
+            $category = trim((string) ($component['category'] ?? ''));
+            $logo = trim((string) ($component['model_logo'] ?? ''));
+            $image = $logo;
+            if ($image !== '' && !preg_match('#^https?://#i', $image) && strpos($image, '/') === false) {
+                $image = 'files/model_logo/' . $image;
+            }
+
+            $card = $this->normalizeDevice(array(
+                'id' => 'dual-component-' . $componentId,
+                'user_id' => $parent['user_id'] ?? null,
+                'node_id' => $nodeId,
+                'name' => $label,
+                'device_type' => $category !== '' ? $category : $label,
+                'vendor_name' => $brand,
+                'internet' => $online ? 'true' : 'false',
+                'power' => $power ? 'true' : 'false',
+                'model_name' => $modelName,
+                'model_number' => $modelNumber,
+                'brand_logo' => $parentLogo,
+                'product_image' => $image,
+            ));
+            $card['is_dual'] = false;
+            $card['is_dual_component'] = true;
+            $card['model_type'] = 'normal';
+            $card['dual_model_id'] = (int) ($parent['dual_model_id'] ?? 0);
+            $card['dual_components'] = array();
+            $card['component_id'] = $componentId;
+            $card['slot_no'] = (int) ($component['slot_no'] ?? 0);
+            $uiPath = trim((string) ($component['ui_path'] ?? ''));
+            if ($uiPath === '') {
+                $uiPath = 'items/view_page_ui/' . $componentId
+                    . '?modelno=' . rawurlencode($modelNo)
+                    . ($nodeId !== '' ? '&node_id=' . rawurlencode($nodeId) : '');
+            }
+            $card['view_url'] = site_url($uiPath);
+            $cards[] = $card;
+        }
+
+        return $cards;
+    }
+
     public function getNodeIdsForUser(int $userId, bool $isAdmin = false): array
     {
         $builder = $this->db->table('efactorproduct')
@@ -66,7 +835,8 @@ class IotDashboardModel
             ->where('node_id !=', '');
 
         if (!$isAdmin) {
-            $builder->where('user_id', $userId);
+            $match = $this->profileOwnershipClause('efactorproduct', $userId);
+            $builder->where($this->interpolateSql($match['sql'], $match['params']), null, false);
         }
 
         $rows    = $builder->orderBy('id', 'DESC')->get()->getResultArray();
@@ -91,8 +861,9 @@ class IotDashboardModel
         $whereParts = array('(p.vendor_name = ? OR p.vendor_type = ? OR p.device_type = ? OR p.name = ?)');
         $params     = array($name, $name, $name, $name);
         if (!$isAdmin) {
-            array_unshift($whereParts, 'p.user_id = ?');
-            array_unshift($params, $userId);
+            $match = $this->profileOwnershipClause('p', $userId);
+            array_unshift($whereParts, $match['sql']);
+            $params = array_merge($match['params'], $params);
         }
 
         return $this->getDevicesByWhere('WHERE ' . implode(' AND ', $whereParts), $params);
@@ -197,7 +968,7 @@ class IotDashboardModel
         }
 
         $existing = $this->getGeneratedSchema($userId);
-        $devices = $this->getDevicesForUser($userId, $isAdmin);
+        $devices = $this->getDevicesWithLiveStatus($userId, $isAdmin);
         $accessToken = $this->resolveOnboardingAccessToken($userId, $isAdmin, $devices);
         if ($accessToken === '') {
             $accessToken = $this->getSavedAccessToken($userId, $isAdmin, $devices);

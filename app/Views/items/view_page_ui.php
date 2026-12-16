@@ -297,6 +297,11 @@ $default_ui_theme = [
 
 $saved_ui_theme = !empty($ui_theme['theme']) && is_array($ui_theme['theme']) ? $ui_theme['theme'] : [];
 $saved_theme_mode = strtolower(trim((string) ($saved_ui_theme['themeMode'] ?? '')));
+// Retired studio presets stay light palettes. Same themeMode key, colors unchanged.
+if (in_array($saved_theme_mode, ['ocean', 'nature', 'glass'], true)) {
+    $saved_ui_theme['themeMode'] = 'light';
+    $saved_theme_mode = 'light';
+}
 // Light palette used when an explicit Light theme is saved (does not affect Dark).
 $light_ui_theme_defaults = [
     'themeMode' => 'light',
@@ -3653,6 +3658,80 @@ if (!function_exists('view_ui_icon')) {
       min-width: 0;
     }
 
+    /* Get Status preview: the command is a Check Status button and the
+       response fields are one console. The response cards stay in the DOM
+       so schema generation still reads the same parameters. */
+    .param-group-card.is-get-status-group > .param-group-header {
+      display: none;
+    }
+
+    .param-group-card.is-get-status-group .param-card.is-get-status-response {
+      display: none !important;
+    }
+
+    .param-group-card.is-get-status-group .get-status-console {
+      margin: 4px 4px 8px;
+      min-height: 44px;
+      /* Black console: parameter names white, values green */
+      background: #0B0F17;
+      border-color: #1F2937;
+    }
+
+    .get-status-console-lines {
+      flex: 1 1 auto;
+      width: 100%;
+      min-width: 0;
+      min-height: 4.5em;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .get-status-line {
+      display: block;
+    }
+
+    .get-status-key,
+    .get-status-eq {
+      color: #F8FAFC;
+    }
+
+    .get-status-val {
+      color: #4ADE80;
+    }
+
+    /* White console: parameter names black, values green */
+    body[data-studio-theme-mode="light"] .param-group-card.is-get-status-group .get-status-console {
+      background: #FFFFFF;
+      border-color: #E2E8F0;
+      box-shadow: inset 0 1px 0 rgba(15, 23, 42, .04), 0 1px 2px rgba(15, 23, 42, .08);
+    }
+
+    body[data-studio-theme-mode="light"] .param-group-card.is-get-status-group .param-cmd-prompt {
+      color: #16A34A;
+    }
+
+    body[data-studio-theme-mode="light"] .get-status-key,
+    body[data-studio-theme-mode="light"] .get-status-eq {
+      color: #0F172A;
+    }
+
+    body[data-studio-theme-mode="light"] .get-status-val {
+      color: #16A34A;
+    }
+
+    .param-card.is-get-status-command .field-value {
+      display: none;
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .get-status-response-panel {
         transition: none;
@@ -5139,6 +5218,26 @@ if (!function_exists('view_ui_icon')) {
       box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-accent) 32%, transparent);
     }
 
+    .param-send-btn.is-edit-toggle {
+      width: auto;
+      min-width: 64px;
+      height: 32px;
+      padding: 0 10px;
+      gap: 4px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0;
+    }
+
+    .param-send-btn.is-edit-toggle span {
+      line-height: 1;
+    }
+
+    .param-text-input[readonly] {
+      cursor: default;
+    }
+
     .component-preview-powerGauge svg,
     .component-preview-pointerGauge svg,
     .component-preview-needleGauge svg {
@@ -6039,7 +6138,7 @@ if (!function_exists('view_ui_icon')) {
       border: 1px solid var(--ui-border);
       border-radius: 10px;
       background: #FFFFFF;
-      color: var(--ui-text);
+      color: #1C1917;
       text-align: left;
       cursor: pointer;
       transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
@@ -6066,9 +6165,6 @@ if (!function_exists('view_ui_icon')) {
 
     .studio-preset-swatch-light { background: linear-gradient(135deg, #F8FAFC, #E2E8F0); }
     .studio-preset-swatch-dark { background: linear-gradient(135deg, #0F172A, #1E293B); }
-    .studio-preset-swatch-ocean { background: linear-gradient(135deg, #EFF6FF, #BFDBFE); }
-    .studio-preset-swatch-nature { background: linear-gradient(135deg, #ECFDF5, #D1FAE5); }
-    .studio-preset-swatch-glass { background: linear-gradient(135deg, #F8FAFC, #CBD5E1); }
 
     .studio-preset-name {
       font-size: 12px;
@@ -6103,7 +6199,7 @@ if (!function_exists('view_ui_icon')) {
 
     .studio-segmented-full .studio-segment.is-active {
       background: #FFFFFF;
-      color: var(--ui-text);
+      color: #1C1917;
       box-shadow: 0 1px 3px rgba(15, 23, 42, .1);
     }
 
@@ -6304,7 +6400,7 @@ if (!function_exists('view_ui_icon')) {
     #studio-params-section .studio-color-row label,
     #studio-general-section .studio-color-row label {
       display: block;
-      color: var(--ui-text);
+      color: #1C1917;
       font-size: 11px;
       font-weight: 700;
       line-height: 1.25;
@@ -6317,7 +6413,7 @@ if (!function_exists('view_ui_icon')) {
     #studio-general-section .studio-color-row .studio-color-hint {
       display: block;
       margin-top: 2px;
-      color: var(--ui-muted);
+      color: #64748B;
       font-size: 10px;
       font-weight: 600;
       line-height: 1.3;
@@ -6352,7 +6448,7 @@ if (!function_exists('view_ui_icon')) {
       border-radius: 6px;
       background: #F8FAFC;
       border: 1px solid var(--ui-border);
-      color: var(--ui-muted);
+      color: #334155;
       font-family: Consolas, "Courier New", monospace;
       font-size: 10px;
       font-weight: 700;
@@ -6367,7 +6463,7 @@ if (!function_exists('view_ui_icon')) {
       border-color: var(--ui-accent);
       box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-accent) 12%, transparent);
       outline: 0;
-      color: var(--ui-text);
+      color: #0F172A;
     }
 
     .studio-toggle-grid {
@@ -6676,7 +6772,7 @@ if (!function_exists('view_ui_icon')) {
     }
 
     .studio-color-row label {
-      color: var(--ui-text);
+      color: #1C1917;
       font-size: 12px;
       font-weight: 600;
       letter-spacing: -.01em;
@@ -6691,7 +6787,7 @@ if (!function_exists('view_ui_icon')) {
       border: 1px solid var(--ui-border);
       border-radius: 8px;
       background: #FFFFFF;
-      color: var(--ui-text);
+      color: #1C1917;
       font: inherit;
       font-size: 13px;
       font-weight: 500;
@@ -7102,7 +7198,7 @@ if (!function_exists('view_ui_icon')) {
     }
 
     .studio-range-top label {
-      color: var(--ui-text);
+      color: #1C1917;
       font-size: 12px;
       font-weight: 700;
       letter-spacing: -.01em;
@@ -7486,6 +7582,30 @@ if (!function_exists('view_ui_icon')) {
       border-color: transparent;
       background: #F5F5F4;
       color: var(--ui-text);
+    }
+
+    /* Phone Dark flips --ui-text to near-white. Settings controls keep light
+       fills, so their labels must stay dark or they vanish. */
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-btn:not(.primary):not(.is-copied),
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-btn:not(.primary):not(.is-copied):hover,
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-btn:not(.primary):not(.is-copied):focus,
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-toggle-row,
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-chip:not(.is-active),
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-segment:not(.is-active) {
+      color: #1C1917;
+    }
+
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-btn-ghost,
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-btn-ghost:hover,
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-btn-ghost:focus {
+      color: #44403C;
+    }
+
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-panel-label,
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-field label,
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-field > span,
+    body[data-studio-theme-mode="dark"] .ui-studio .studio-section-note {
+      color: #44403C;
     }
 
     .studio-btn:disabled {
@@ -9975,6 +10095,9 @@ if (!function_exists('view_ui_icon')) {
                     $apiSourceLower = strtolower($apiSource);
                     $isGetStatusResponse = $isGetStatusParam && $apiSourceLower === 'response';
                     $isGetStatusCommand = $isGetStatusParam && $apiSourceLower === 'command';
+                    if ($isGetStatusCommand && $paramName !== '') {
+                        $displayParamName = $paramName;
+                    }
                     $getStatusCardClass = $isGetStatusResponse ? ' is-get-status-response' : ($isGetStatusCommand ? ' is-get-status-command' : '');
                     $isPreviewCollapsed = !isset($previewVisibleIndexes[$apiComponentIndex]);
                     if ($isPreviewCollapsed) {
@@ -10008,6 +10131,10 @@ if (!function_exists('view_ui_icon')) {
                     <?php if ($openResponsePanel): ?>
                     <div class="get-status-response-panel" data-expanded="0">
                       <div class="get-status-response-inner">
+                        <div class="param-cmd-console get-status-console param-component" data-get-status-console="1">
+                          <span class="param-cmd-prompt" aria-hidden="true">&gt;</span>
+                          <pre class="get-status-console-lines get-status-console-input" aria-label="Check status console"></pre>
+                        </div>
                     <?php endif; ?>
                     <div class="param-card<?= ($hasRelatedApiComponents ? ' is-grouped-component' : '') . ($isTimer ? ' layout-stacked' : '') . $getStatusCardClass . ($isPreviewCollapsed ? ' is-preview-collapsed' : '') . (view_ui_is_direction_parameter($paramName) ? ' is-direction-card' : '') ?>" data-get-status-command="<?= $isGetStatusCommand ? '1' : '0' ?>" data-param-key="<?= esc($paramKey) ?>" data-param-name="<?= esc($paramName ?: 'Parameter') ?>" data-api-ui-source="<?= esc($apiSource) ?>" data-api-field-index="<?= esc($apiFieldIndex) ?>" data-component-label="<?= esc($displayParamName ?: 'Component') ?>" data-component-value="<?= esc($displayParamValue ?: '') ?>" data-sequence="<?= esc($param['sequence']) ?>" data-component-type="<?= esc($componentType) ?>" data-api-meta="<?= esc(json_encode($apiMeta, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) ?>">
                       <div class="param-main-row">
@@ -10018,7 +10145,7 @@ if (!function_exists('view_ui_icon')) {
                               $isSendDataParam = preg_replace('/[^a-z0-9]+/', '', strtolower((string) $paramName)) === 'senddata'
                                   || preg_replace('/[^a-z0-9]+/', '', strtolower((string) $displayParamName)) === 'senddata';
                               $showSendModeToggle = !$isReadOnlyProtocol && $isSendDataParam;
-                            ?><?php if ($showSendModeToggle): ?><span class="param-send-field param-component" data-send-input-mode="Hexa"><span class="param-send-mode-wrap" role="radiogroup" aria-label="Send data input mode"><label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="send-mode-<?= esc($paramKey) ?>" value="Hexa" checked> Hexa</label><label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="send-mode-<?= esc($paramKey) ?>" value="Text"> Text</label></span><span class="param-text-input-wrap"><input type="text" class="param-text-input" value="<?= esc($displayParamValue) ?>" aria-label="<?= esc($paramName ?: 'parameter') ?>" placeholder="Enter hex bytes"><button type="button" class="param-send-btn" aria-label="Send <?= esc($paramName ?: 'parameter') ?>"><?= view_ui_icon('send') ?></button></span><span class="param-send-hex-preview">Hex to send: <span class="param-send-hex-preview-value"><?= esc($displayParamValue !== '' ? $displayParamValue : '00') ?></span></span></span><?php else: ?><span class="param-text-input-wrap param-component"><input type="text" class="param-text-input" value="<?= esc($displayParamValue) ?>" <?= $isReadOnlyProtocol ? 'readonly' : '' ?> aria-label="<?= esc($paramName ?: 'parameter') ?>"><?php if (!$isReadOnlyProtocol): ?><button type="button" class="param-send-btn" aria-label="Send <?= esc($paramName ?: 'parameter') ?>"><?= view_ui_icon('send') ?></button><?php endif; ?></span><?php endif; ?><?php else: ?><?= $isPower && $displayParamValue === '' ? 'ON' : esc($displayParamValue !== '' ? $displayParamValue : '--') ?><?php endif; ?></span>
+                            ?><?php if ($showSendModeToggle): ?><span class="param-send-field param-component" data-send-input-mode="Hexa"><span class="param-send-mode-wrap" role="radiogroup" aria-label="Send data input mode"><label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="send-mode-<?= esc($paramKey) ?>" value="Hexa" checked> Hexa</label><label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="send-mode-<?= esc($paramKey) ?>" value="Text"> Text</label></span><span class="param-text-input-wrap"><input type="text" class="param-text-input" value="<?= esc($displayParamValue) ?>" aria-label="<?= esc($paramName ?: 'parameter') ?>" placeholder="Enter hex bytes"><button type="button" class="param-send-btn" aria-label="Send <?= esc($paramName ?: 'parameter') ?>"><?= view_ui_icon('send') ?></button></span><span class="param-send-hex-preview">Hex to send: <span class="param-send-hex-preview-value"><?= esc($displayParamValue !== '' ? $displayParamValue : '00') ?></span></span></span><?php else: ?><span class="param-text-input-wrap param-component"><input type="text" class="param-text-input" value="<?= esc($displayParamValue) ?>" readonly aria-label="<?= esc($paramName ?: 'parameter') ?>"><?php if (!$isReadOnlyProtocol): ?><button type="button" class="param-send-btn is-edit-toggle" data-edit-state="idle" aria-label="Edit <?= esc($paramName ?: 'parameter') ?>"><?= view_ui_icon('edit') ?><span>Edit</span></button><?php endif; ?></span><?php endif; ?><?php else: ?><?= $isPower && $displayParamValue === '' ? 'ON' : esc($displayParamValue !== '' ? $displayParamValue : '--') ?><?php endif; ?></span>
                         </div>
 
                         <?php if ($isPower): ?>
@@ -10194,11 +10321,8 @@ if (!function_exists('view_ui_icon')) {
             <div class="studio-panel-group">
               <p class="studio-panel-label">Preset themes</p>
               <div class="studio-preset-grid">
-                <button type="button" class="studio-preset-card" data-preset="light"><span class="studio-preset-swatch studio-preset-swatch-light"></span><span class="studio-preset-name">Pro Light</span></button>
+                <button type="button" class="studio-preset-card" data-preset="light"><span class="studio-preset-swatch studio-preset-swatch-light"></span><span class="studio-preset-name">Light</span></button>
                 <button type="button" class="studio-preset-card" data-preset="dark"><span class="studio-preset-swatch studio-preset-swatch-dark"></span><span class="studio-preset-name">Dark</span></button>
-                <button type="button" class="studio-preset-card" data-preset="ocean"><span class="studio-preset-swatch studio-preset-swatch-ocean"></span><span class="studio-preset-name">Ocean</span></button>
-                <button type="button" class="studio-preset-card" data-preset="nature"><span class="studio-preset-swatch studio-preset-swatch-nature"></span><span class="studio-preset-name">Nature</span></button>
-                <button type="button" class="studio-preset-card" data-preset="glass"><span class="studio-preset-swatch studio-preset-swatch-glass"></span><span class="studio-preset-name">Glass</span></button>
               </div>
             </div>
             <div class="studio-panel-group">
@@ -11605,46 +11729,6 @@ if (!function_exists('view_ui_icon')) {
         borderColor: '#334155',
         toggleOnColor: '#60A5FA',
         toggleOffColor: '#475569'
-      },
-      ocean: {
-        id: 'ocean',
-        label: 'Ocean',
-        themeMode: 'ocean',
-        backgroundColor: '#EFF6FF',
-        gradientColor: '#DBEAFE',
-        shellColor: '#F8FAFC',
-        cardColor: '#FFFFFF',
-        textColor: '#0F172A',
-        accentColor: '#2563EB',
-        secondaryColor: '#93C5FD',
-        borderColor: '#BFDBFE'
-      },
-      nature: {
-        id: 'nature',
-        label: 'Nature',
-        themeMode: 'nature',
-        backgroundColor: '#ECFDF5',
-        gradientColor: '#D1FAE5',
-        shellColor: '#F0FDF4',
-        cardColor: '#FFFFFF',
-        textColor: '#0F172A',
-        accentColor: '#2563EB',
-        secondaryColor: '#6EE7B7',
-        borderColor: '#A7F3D0'
-      },
-      glass: {
-        id: 'glass',
-        label: 'Glass',
-        themeMode: 'glass',
-        backgroundColor: '#F8FAFC',
-        gradientColor: '#E2E8F0',
-        shellColor: '#F8FAFC',
-        cardColor: 'rgba(255,255,255,0.82)',
-        textColor: '#0F172A',
-        accentColor: '#475569',
-        secondaryColor: '#94A3B8',
-        borderColor: '#CBD5E1',
-        cardBlur: 12
       }
     };
 
@@ -11970,7 +12054,7 @@ if (!function_exists('view_ui_icon')) {
     function buildDeviceModeThemes(colors) {
       colors = colors || {};
       var accent = colors.accent || '#60A5FA';
-      var authoredDark = String(colors._studioMode || currentTheme.themeMode || 'dark').toLowerCase() !== 'light';
+      var authoredDark = canonicalStudioMode(colors._studioMode || currentTheme.themeMode || 'dark') !== 'light';
       var dark = {
         'bg.primary': authoredDark ? (colors.background || '#0B1220') : '#0B1220',
         'bg.surface': authoredDark ? (colors.surface || '#1E293B') : '#1E293B',
@@ -13776,7 +13860,7 @@ if (!function_exists('view_ui_icon')) {
           ]
         },
         themeVariants: {
-          active: currentTheme.themeMode || 'dark',
+          active: canonicalStudioMode(currentTheme.themeMode) || 'dark',
           defaultVariant: 'light',
           variants: SCHEMA_THEME_VARIANTS
         }
@@ -14686,14 +14770,21 @@ if (!function_exists('view_ui_icon')) {
           entry.widgetTree = buildStacWidgetTree('DropdownButton', '{{binding}}', Object.assign({
             hint: 'Choose',
             useLiveBinding: true
-          }, buildDropdownVisualContract()), [{ event: 'onChanged', action: { type: 'update', binding: '{{binding}}' } }]);
+          }, buildDropdownVisualContract()), [
+            { event: 'onChanged', action: { type: 'update', binding: '{{binding}}' } },
+            { event: 'onChanged', action: { type: 'send', binding: '{{binding}}' } }
+          ]);
         } else if (baseType === 'textField' || baseType === 'cmd') {
           entry.widgetTree = buildStacWidgetTree('TextField', '{{binding}}', Object.assign({
             useLiveBinding: true,
             readOnly: baseType === 'cmd'
           }, baseType === 'cmd'
             ? buildCmdTerminalProps()
-            : { sendButton: buildSendButtonProps('{{binding}}', true, null) }),
+            : {
+              commitMode: 'editDone',
+              editGate: { startLocked: true, idleLabel: 'Edit', commitLabel: 'Done' },
+              sendButton: buildSendButtonProps('{{binding}}', true, null, { editDone: true })
+            }),
             baseType === 'cmd' ? [] : [
               { event: 'onChanged', action: { type: 'update', binding: '{{binding}}' } },
               { event: 'onSendTap', action: { type: 'send', binding: '{{binding}}' } }
@@ -15260,9 +15351,13 @@ if (!function_exists('view_ui_icon')) {
     }
 
     function buildRangeInteractionEvents(binding) {
+        // Sliders and hue/color gauges update while the finger moves.
+        // The device write is the release: Flutter reports onChangeEnd,
+        // older schema readers report onValueCommitted. Either one sends.
         return [
           { event: 'onChanged', action: { type: 'update', binding: binding } },
-        { event: 'onValueCommitted', action: { type: 'send', binding: binding } }
+          { event: 'onChangeEnd', action: { type: 'send', binding: binding } },
+          { event: 'onValueCommitted', action: { type: 'send', binding: binding } }
         ];
       }
 
@@ -15443,6 +15538,142 @@ if (!function_exists('view_ui_icon')) {
       return 'state.getStatusResponse.' + parameterKeySlug(pageNo + ':' + name) + '.open';
     }
 
+    function statusConsoleToken(parts) {
+      const generic = {
+        data: 1, trigger: 1, command: 1, response: 1, error: 1, none: 1, button: 1, text: 1, checkstatus: 1
+      };
+      const list = Array.isArray(parts) ? parts : [];
+      for (let i = 0; i < list.length; i++) {
+        const raw = String(list[i] || '').trim();
+        if (!raw || generic[raw.toLowerCase()]) continue;
+        if (raw.toLowerCase().indexOf('get status') !== -1) continue;
+        const token = raw.toLowerCase().replace(/[^a-z0-9]+/g, '');
+        if (token) return token;
+      }
+      return '';
+    }
+
+    function statusConsoleDisplayValue(rawValue, meta) {
+      const raw = String(rawValue == null ? '' : rawValue).trim();
+      const items = meta && Array.isArray(meta.items) ? meta.items : [];
+      const values = meta && Array.isArray(meta.item_values) ? meta.item_values : [];
+      const rawKey = raw.toLowerCase();
+      for (let i = 0; i < values.length; i++) {
+        if (String(values[i] == null ? '' : values[i]).trim().toLowerCase() !== rawKey) continue;
+        const label = items[i] == null ? '' : String(items[i]).trim();
+        if (label) return label.toLowerCase();
+      }
+      for (let i = 0; i < items.length; i++) {
+        if (String(items[i] == null ? '' : items[i]).trim().toLowerCase() === rawKey) {
+          return String(items[i]).trim().toLowerCase();
+        }
+      }
+      return raw.toLowerCase();
+    }
+
+    function statusConsoleLineForControl(control) {
+      const meta = (control && control.protocolMeta) || {};
+      const token = statusConsoleToken([
+        meta.field_description,
+        meta.field_name,
+        control && control.componentLabel,
+        control && control.label
+      ]);
+      if (!token) return '';
+      const component = control && control.component;
+      const rawValue = control && control.value != null && control.value !== ''
+        ? control.value
+        : (component && component.initialValue != null && component.initialValue !== ''
+          ? component.initialValue
+          : (control ? control.initialValue : ''));
+      const value = statusConsoleDisplayValue(rawValue, meta);
+      return token + '=' + (value || '--');
+    }
+
+    function paintGetStatusConsoleLine(control, line) {
+      if (!control || !line) return;
+      if (!control.component || typeof control.component !== 'object') control.component = {};
+      const parts = String(line).split('=');
+      const snapshotValue = parts.length > 1 ? String(parts.slice(1).join('=')).trim() : '';
+      // Console text only. Keep value / initialValue as the live-binding seed so the
+      // app can treat "live == starting value" as no reply yet and show the snapshot.
+      control.component.props = Object.assign({}, control.component.props || {}, {
+        statusConsoleLine: line,
+        statusConsoleSnapshotValue: snapshotValue,
+        readOnly: true,
+        interactive: false
+      });
+      const tree = control.component.widgetTree;
+      if (!tree || typeof tree !== 'object') return;
+      tree.properties = tree.properties || {};
+      tree.properties.props = Object.assign({}, tree.properties.props || {}, {
+        statusConsoleLine: line,
+        statusConsoleSnapshotValue: snapshotValue,
+        readOnly: true,
+        interactive: false
+      });
+    }
+
+    function attachGetStatusConsoleText(controls) {
+      const groups = {};
+      (controls || []).forEach(function(control) {
+        if (!control || !isGetStatusParameter(control.parameterName || control.parameter || '')) return;
+        const source = String((control.protocolMeta && control.protocolMeta.ui_type_source) || '').toLowerCase();
+        const slug = getStatusRevealBinding(control);
+        if (!groups[slug]) groups[slug] = { command: null, lines: [] };
+        if (source === 'response') {
+          const line = (control.component && control.component.props && control.component.props.statusConsoleLine)
+            || statusConsoleLineForControl(control);
+          if (line) groups[slug].lines.push(line);
+          return;
+        }
+        if (source !== 'error' && !groups[slug].command) groups[slug].command = control;
+      });
+      Object.keys(groups).forEach(function(slug) {
+        const group = groups[slug];
+        if (!group.command || !group.command.component) return;
+        group.command.component.props = Object.assign({}, group.command.component.props || {}, {
+          statusConsoleText: group.lines.join('\n'),
+          statusConsoleLines: group.lines.slice()
+        });
+      });
+    }
+
+    function paintGetStatusCommandLabel(control) {
+      if (!control) return;
+      const apiName = String(control.parameterName || control.parameter || control.label || '').trim();
+      if (apiName && apiName.toLowerCase().indexOf('get status') !== -1) {
+        control.label = apiName;
+      }
+      if (!control.component || typeof control.component !== 'object') control.component = {};
+      control.component.props = Object.assign({}, control.component.props || {}, {
+        label: control.label || apiName,
+        title: control.label || apiName,
+        buttonText: 'Check Status',
+        statusConsoleToggle: true
+      });
+      const tree = control.component.widgetTree;
+      if (!tree || typeof tree !== 'object') return;
+      tree.properties = tree.properties || {};
+      tree.properties.props = Object.assign({}, tree.properties.props || {}, {
+        label: control.label || apiName,
+        title: control.label || apiName,
+        value: control.label || apiName
+      });
+      const visit = function(node) {
+        if (!node || typeof node !== 'object') return;
+        if (node.properties && node.properties.props && typeof node.properties.props === 'object') {
+          const widget = String(node.type || '').toLowerCase();
+          if (widget === 'powerbutton' || widget === 'elevatedbutton' || widget === 'button' || widget === 'filledbutton') {
+            node.properties.props.label = 'Check Status';
+            node.properties.props.text = 'Check Status';
+          }
+        }
+        if (Array.isArray(node.children)) node.children.forEach(visit);
+      };
+      visit(tree);
+    }
+
     function applyGetStatusResponseContract(control, meta) {
       if (!control || !isGetStatusParameter(control.parameterName || control.parameter || control.label)) {
         return control;
@@ -15463,6 +15694,7 @@ if (!function_exists('view_ui_icon')) {
         visibleWhen: revealBinding + ' == true'
       });
       control.visible = control.visible !== false;
+      paintGetStatusConsoleLine(control, statusConsoleLineForControl(control));
       return control;
     }
 
@@ -15516,6 +15748,10 @@ if (!function_exists('view_ui_icon')) {
         revealsResponse: true,
         revealBinding: revealBinding
       });
+      const commandSource = String((meta && meta.ui_type_source) || '').toLowerCase();
+      if (commandSource !== 'response' && commandSource !== 'error') {
+        paintGetStatusCommandLabel(control);
+      }
       return control;
     }
 
@@ -15693,6 +15929,18 @@ if (!function_exists('view_ui_icon')) {
         iconSize: 15,
         action: { type: 'send', binding: binding }
       };
+      // Enter Text commits on Done. action.type stays "send" so the app
+      // still packs the same binding. Send Data keeps the plain send button.
+      if (opts.editDone) {
+        props.label = 'Edit';
+        props.icon = 'edit';
+        props.mode = 'editDone';
+        props.idleLabel = 'Edit';
+        props.commitLabel = 'Done';
+        props.idleIcon = 'edit';
+        props.commitIcon = 'check';
+        props.startLocked = true;
+      }
       if (opts.withInputMode) {
         props.inputMode = {
           options: ['Hexa', 'Text'],
@@ -15990,6 +16238,15 @@ if (!function_exists('view_ui_icon')) {
       return result;
     }
 
+    function isColorDragComponentType(type) {
+      const key = String(type || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+      return key === 'huecircle'
+        || key === 'hueslider'
+        || key === 'hueslidercustom'
+        || key === 'cctslider'
+        || key === 'saturationslider';
+    }
+
     function buildControlInteractionEvents(componentType, binding, options) {
       const writable = !options || options.writable !== false;
       if (!writable) return [];
@@ -16001,12 +16258,24 @@ if (!function_exists('view_ui_icon')) {
         ];
       }
       if (renderType === 'slider' || renderType === 'powerGauge' || renderType === 'needleGauge') {
-        return buildRangeInteractionEvents(binding);
+        const events = buildRangeInteractionEvents(binding);
+        if (isColorDragComponentType(componentType)) {
+          events.push({ event: 'onChanged', action: { type: 'send', binding: binding } });
+        }
+        return events;
       }
       if (renderType === 'button' || renderType === 'elevatedButton') {
         return [{ event: 'onTap', action: { type: 'send', binding: binding } }];
       }
-      if (renderType === 'dropdown' || renderType === 'segmented' || componentType === 'buttonGroup') {
+      if (renderType === 'dropdown') {
+        // DropdownButton reports the choice on onChanged. onSelected never fires,
+        // so a send parked there never reaches the device.
+        return [
+          { event: 'onChanged', action: { type: 'update', binding: binding } },
+          { event: 'onChanged', action: { type: 'send', binding: binding } }
+        ];
+      }
+      if (renderType === 'segmented' || componentType === 'buttonGroup') {
         return [
           { event: 'onChanged', action: { type: 'update', binding: binding } },
           { event: 'onSelected', action: { type: 'send', binding: binding } }
@@ -16162,6 +16431,24 @@ if (!function_exists('view_ui_icon')) {
         .trim();
     }
 
+    /**
+     * Preserve explicit no_of_bytes: 0 (Get Status Trigger / zero-width Data).
+     * Forcing width 1 packs a spurious 00 and turns A1E70A into A1E7000A.
+     */
+    function resolveDeviceFrameByteCount(field) {
+      if (field && Object.prototype.hasOwnProperty.call(field, 'no_of_bytes')
+        && field.no_of_bytes !== '' && field.no_of_bytes !== null) {
+        const declared = parseInt(field.no_of_bytes, 10);
+        if (declared === 0) return 0;
+        if (Number.isFinite(declared) && declared > 0) return declared;
+      }
+      const name = deviceFrameFieldName(field);
+      if (name === 'trigger') return 0;
+      let alias = parseInt(field && (field.byteLength != null ? field.byteLength : field.byte_length), 10);
+      if (Number.isFinite(alias) && alias > 0) return alias;
+      return 1;
+    }
+
     function isEmptyFrameValue(value) {
       return value === '' || value === null || typeof value === 'undefined';
     }
@@ -16244,9 +16531,32 @@ if (!function_exists('view_ui_icon')) {
         if (!field || typeof field !== 'object' || Array.isArray(field)) return field;
         const next = Object.assign({}, field);
         const name = deviceFrameFieldName(next);
-        let bytes = parseInt(next.no_of_bytes, 10);
-        if (!Number.isFinite(bytes) || bytes < 1) bytes = 1;
+        const bytes = resolveDeviceFrameByteCount(next);
         next.no_of_bytes = bytes;
+        if (Object.prototype.hasOwnProperty.call(next, 'byteLength')) next.byteLength = bytes;
+        if (Object.prototype.hasOwnProperty.call(next, 'byte_length')) next.byte_length = bytes;
+
+        // Zero-width slots (Get Status Trigger) must not emit wire bytes.
+        if (bytes < 1 && name !== 'terminator') {
+          const uiRaw = !isEmptyFrameValue(next.asperui_value) ? next.asperui_value : next.value;
+          if (!isEmptyFrameValue(uiRaw) && !looksLikeProtocolHex(uiRaw)) {
+            next.asperui_value = uiRaw;
+          } else if (!isEmptyFrameValue(uiRaw) && looksLikeProtocolHex(uiRaw)
+            && !hexIsZeroPadding(uiRaw) && String(uiRaw).replace(/[^0-9A-Fa-f]/g, '').toUpperCase() !== '0A') {
+            // Keep a numeric UI seed like "0" off the wire for timer/slider rows.
+            if (isEmptyFrameValue(next.asperui_value) || looksLikeProtocolHex(next.asperui_value)) {
+              next.asperui_value = String(parseInt(String(uiRaw).replace(/[^0-9A-Fa-f]/g, ''), 16) || 0);
+            }
+          } else if (isEmptyFrameValue(next.asperui_value)) {
+            next.asperui_value = '0';
+          }
+          next.value = '';
+          ['asperui', 'asperui_values', 'sno_asperui'].forEach(function(key) {
+            if (Object.prototype.hasOwnProperty.call(next, key)) next[key] = choiceListOrNull(next[key]);
+          });
+          return next;
+        }
+
         let slotFill = null;
         if (name === 'commandid') slotFill = commandId;
         else if (name === 'functioncode') slotFill = functionCode;
@@ -16313,19 +16623,19 @@ if (!function_exists('view_ui_icon')) {
         if (isEmptyFrameSlot(field)) return;
         const next = Object.assign({}, field);
         const name = deviceFrameFieldName(next);
-        let bytes = parseInt(next.no_of_bytes, 10);
-        if (!Number.isFinite(bytes) || bytes < 1) bytes = 1;
+        const bytes = resolveDeviceFrameByteCount(next);
         let start = parseInt(next.byte_start_position, 10);
         if (!Number.isFinite(start)) start = 0;
-        if (start === 0 && name === 'trigger') {
-          next.no_of_bytes = bytes;
+        if ((start === 0 && name === 'trigger') || (bytes < 1 && name !== 'terminator')) {
+          next.no_of_bytes = bytes < 1 ? 0 : bytes;
+          if (bytes < 1) next.value = '';
           repaired.push(next);
           return;
         }
         if (start < 1) start = nextPosition;
-        next.no_of_bytes = bytes;
+        next.no_of_bytes = bytes < 1 ? 1 : bytes;
         next.byte_start_position = start;
-        nextPosition = Math.max(nextPosition, start + bytes);
+        nextPosition = Math.max(nextPosition, start + next.no_of_bytes);
         repaired.push(next);
       });
       return repaired;
@@ -16346,9 +16656,8 @@ if (!function_exists('view_ui_icon')) {
         const name = deviceFrameFieldName(field);
         if (Object.prototype.hasOwnProperty.call(present, name)) present[name] = true;
         const start = parseInt(field && field.byte_start_position, 10);
-        let bytes = parseInt(field && field.no_of_bytes, 10);
-        if (!Number.isFinite(bytes) || bytes < 1) bytes = 1;
-        if (Number.isFinite(start) && start > 0) nextPosition = Math.max(nextPosition, start + bytes);
+        const bytes = resolveDeviceFrameByteCount(field);
+        if (Number.isFinite(start) && start > 0 && bytes > 0) nextPosition = Math.max(nextPosition, start + bytes);
       });
       const inserts = [];
       if (!present.commandid && !isEmptyFrameValue(commandId)) {
@@ -16378,7 +16687,19 @@ if (!function_exists('view_ui_icon')) {
       });
       return (Array.isArray(primary) ? primary : []).map(function(field, index) {
         if (!field || typeof field !== 'object') return field;
-        const other = byName[deviceFrameFieldName(field)] || byName['#' + index];
+        const primaryName = deviceFrameFieldName(field);
+        let other = primaryName ? byName[primaryName] : null;
+        // Index fallback only when both sides share the same slot name (or one
+        // is unnamed). Never copy Terminator 0A onto Trigger/Timer by index.
+        if (!other) {
+          const byIndex = byName['#' + index];
+          if (byIndex) {
+            const otherName = deviceFrameFieldName(byIndex);
+            if (!primaryName || !otherName || primaryName === otherName) {
+              other = byIndex;
+            }
+          }
+        }
         if (!other) return field;
         const next = Object.assign({}, field);
         if (isEmptyFrameValue(next.value) && !isEmptyFrameValue(other.value)) next.value = other.value;
@@ -16501,14 +16822,16 @@ if (!function_exists('view_ui_icon')) {
       const access = String(meta.access || 'Read/Write');
       const uiType = meta.ui_type || 'Text';
       const isTrigger = String(uiType).toLowerCase().indexOf('trigger') !== -1 || String(uiType).toLowerCase() === 'button';
+      const triggerSeed = meta.default != null && meta.default !== '' ? meta.default : (isTrigger ? '0' : parameterName);
       commands.push({
         default_name: 'Data',
-        asperui_value: meta.default != null && meta.default !== '' ? meta.default : parameterName,
-        value: meta.default != null && meta.default !== '' ? meta.default : parameterName,
+        asperui_value: triggerSeed,
+        // Trigger is zero-width on the wire (Get Status → A1E70A, not A1E7000A).
+        value: isTrigger ? '' : triggerSeed,
         Field_description: isTrigger ? 'Trigger' : 'Data',
         type: 'Fixed Value',
         data_type: 'UnsignedInt',
-        no_of_bytes: 1,
+        no_of_bytes: isTrigger ? 0 : 1,
         byte_start_position: isTrigger ? 0 : bytePos,
         ui_type: uiType,
         local_control: 'enable',
@@ -16523,9 +16846,8 @@ if (!function_exists('view_ui_icon')) {
           max: meta.maximum != null ? String(meta.maximum) : ''
         }
       });
-      if (!isTrigger) {
-        commands.push(emptyDeviceFrameField('Terminator', bytePos + 1, { value: '' }));
-      }
+      // Writable frames always close with Terminator 0A (including Get Status).
+      commands.push(emptyDeviceFrameField('Terminator', isTrigger ? bytePos : bytePos + 1, { value: '0A', asperui_value: '0A' }));
 
       const multipleUi = Array.isArray(meta.multiple_ui) ? meta.multiple_ui : ['false', 'false', 'false'];
       return {
@@ -17373,6 +17695,9 @@ if (!function_exists('view_ui_icon')) {
         const metaIcon = getParamMetaIcon(card);
         const metaValue = String(card.dataset.sequence || '1');
         const sliderEvents = buildRangeInteractionEvents(binding);
+        if (componentType === 'hueSlider' || componentType === 'hueSliderCustom' || componentType === 'cctSlider' || componentType === 'saturationSlider') {
+          sliderEvents.push({ event: 'onChanged', action: { type: 'send', binding: binding } });
+        }
         const variantConfig = getSliderVariantConfig(componentType);
         const sliderVisual = buildSliderVisualSpec(componentType, override, meta, safeMin, safeMax, initialValue);
         const rangeSliderProps = {
@@ -17450,6 +17775,9 @@ if (!function_exists('view_ui_icon')) {
           needleColor: isHueCircle ? hueStopColor(hueRatio * 360) : '#0F2550'
         });
         const gaugeEvents = buildRangeInteractionEvents(binding);
+        if (componentType === 'hueCircle') {
+          gaugeEvents.push({ event: 'onChanged', action: { type: 'send', binding: binding } });
+        }
         const bundle = {
           events: gaugeEvents,
           accessory: buildStacWidgetTree('metaChip', binding, {
@@ -17541,7 +17869,9 @@ if (!function_exists('view_ui_icon')) {
       if (renderType === 'dropdown') {
         const options = parseOptionPairs(meta, card && card.dataset.paramName);
         const selected = resolveDropdownSelectedValue(valueText, options);
-        const dropdownEvents = writable ? [buildStacEvent('onChanged', binding)] : [];
+        const dropdownEvents = writable
+          ? buildControlInteractionEvents('dropdown', binding, { writable: true })
+          : [];
         const dropdownVisual = buildDropdownVisualContract({ colors: colors });
         return {
           events: dropdownEvents,
@@ -17613,7 +17943,11 @@ if (!function_exists('view_ui_icon')) {
         const textVisual = buildTextFieldVisualContract({ colors: colors });
         const fieldEvents = fieldReadOnly
           ? []
-          : [buildStacEvent('onChanged', binding), { event: 'onSendTap', action: { type: 'send', binding: binding } }];
+          : [
+              buildStacEvent('onChanged', binding),
+              { event: 'onSubmitted', action: { type: 'send', binding: binding } },
+              { event: 'onSendTap', action: { type: 'send', binding: binding } }
+            ];
         const fieldProps = Object.assign({
           keyboardType: 'text',
           hintText: meta.default || card.dataset.paramName || 'Enter value',
@@ -17645,8 +17979,13 @@ if (!function_exists('view_ui_icon')) {
           }
           fieldProps.sendButton = buildSendButtonProps(binding, !fieldReadOnly, colors, {
             withInputMode: withInputMode,
-            inputMode: inputMode
+            inputMode: inputMode,
+            editDone: !fieldReadOnly && !withInputMode
           });
+          if (!fieldReadOnly && !withInputMode) {
+            fieldProps.commitMode = 'editDone';
+            fieldProps.editGate = { startLocked: true, idleLabel: 'Edit', commitLabel: 'Done' };
+          }
         }
         return {
           events: fieldEvents,
@@ -17965,7 +18304,7 @@ if (!function_exists('view_ui_icon')) {
           initialValue: initialValue,
           displayValue: formatSliderDisplayValue(initialValue, safeMin, safeMax, variantConfig),
           props: sliderProps,
-          events: buildControlInteractionEvents(schemaType, binding, interactionOptions)
+          events: buildControlInteractionEvents(resolvedType, binding, interactionOptions)
         });
       }
 
@@ -18103,9 +18442,14 @@ if (!function_exists('view_ui_icon')) {
           interactive: textEditable,
           sendButton: buildSendButtonProps(binding, textEditable, textColors, {
             withInputMode: withInputMode,
-            inputMode: inputMode
+            inputMode: inputMode,
+            editDone: textEditable && !withInputMode
           })
         }, textVisual);
+        if (textEditable && !withInputMode) {
+          textProps.commitMode = 'editDone';
+          textProps.editGate = { startLocked: true, idleLabel: 'Edit', commitLabel: 'Done' };
+        }
         if (withInputMode) {
           textProps.inputMode = {
             options: ['Hexa', 'Text'],
@@ -18688,11 +19032,17 @@ if (!function_exists('view_ui_icon')) {
               component.widgetTree.properties.props.loadingText = 'Loading…';
             }
           }
+          const eventType = (catalogComponentType && catalogComponentType !== 'auto' && catalogComponentType !== 'value')
+            ? catalogComponentType
+            : schemaComponentType;
           const interactionEvents = writable
             ? ((component.events && component.events.length)
               ? component.events
-              : buildControlInteractionEvents(schemaComponentType, binding, { writable: true }))
+              : buildControlInteractionEvents(eventType, binding, { writable: true }))
             : [];
+          if (writable && isColorDragComponentType(catalogComponentType) && component) {
+            component.interaction = { debounceMs: 150 };
+          }
           if (!writable && component) {
             component.events = [];
             component.readOnly = true;
@@ -18811,6 +19161,9 @@ if (!function_exists('view_ui_icon')) {
               })()
             }
           };
+          if (writable && isColorDragComponentType(catalogComponentType)) {
+            controlRecord.interaction = { debounceMs: 150 };
+          }
           applyReadOnlyProtocolContract(controlRecord, meta);
           if (isProtocolToggleSwitch(meta)) {
             controlRecord.componentType = 'switch';
@@ -18937,6 +19290,7 @@ if (!function_exists('view_ui_icon')) {
         if (pageA !== pageB) return pageA - pageB;
         return (a.sequence || 0) - (b.sequence || 0);
       });
+      attachGetStatusConsoleText(controls);
       currentTheme.controlOrder = controls.map(function(control) { return control.id; });
 
       const pages = Object.keys(pagesMap).map(function(pageNo) {
@@ -19031,6 +19385,12 @@ if (!function_exists('view_ui_icon')) {
     const editPageLinkingUrl = <?= view_page_ui_json(get_uri('items/api_page_linking/' . (int) $modal_id . '?modelno=' . rawurlencode($modelno)), '""') ?>;
     const brandLogo = <?= view_page_ui_json($brand_logo_asset ?? [], '{}') ?>;
     const accountAppearance = <?= view_page_ui_json($account_appearance_mode ?? 'system', '"system"') ?>;
+    function canonicalStudioMode(mode) {
+      mode = String(mode || '').toLowerCase();
+      if (mode === 'dark') return 'dark';
+      if (mode === 'light' || mode === 'ocean' || mode === 'nature' || mode === 'glass') return 'light';
+      return '';
+    }
     function resolveAccountAppearanceMode() {
       const raw = String(accountAppearance || 'system').toLowerCase();
       return (raw === 'light' || raw === 'dark' || raw === 'system') ? raw : 'system';
@@ -19150,6 +19510,10 @@ if (!function_exists('view_ui_icon')) {
     }
 
     let currentTheme = Object.assign({}, defaultTheme, savedTheme);
+    (function lockStudioMode() {
+      var mode = canonicalStudioMode(currentTheme.themeMode);
+      if (mode) currentTheme.themeMode = mode;
+    })();
     if (parseInt(currentTheme.iconSize, 10) > 0 && parseInt(currentTheme.iconSize, 10) <= 18) {
       currentTheme.iconSize = 22;
     }
@@ -21636,15 +22000,75 @@ if (!function_exists('view_ui_icon')) {
           + '</span>';
       } else {
         valueEl.innerHTML = '<span class="param-text-input-wrap param-component">'
-          + '<input type="text" class="param-text-input" value="' + escapeHtml(current) + '"'
-          + (editable ? '' : ' readonly')
-          + ' aria-label="' + label + '">'
-          + (editable ? '<button type="button" class="param-send-btn" aria-label="Send ' + label + '">' + iconSvg('send') + '</button>' : '')
+          + '<input type="text" class="param-text-input" value="' + escapeHtml(current) + '" readonly aria-label="' + label + '">'
+          + (editable
+            ? '<button type="button" class="param-send-btn is-edit-toggle" data-edit-state="idle" aria-label="Edit ' + label + '">' + iconSvg('edit') + '<span>Edit</span></button>'
+            : '')
           + '</span>';
       }
       const input = valueEl.querySelector('input.param-text-input');
       if (!input) return;
       if (!editable) return;
+
+      const sendBtn = valueEl.querySelector('.param-send-btn');
+      // Enter Text shows the live value locked. Edit enables it and becomes
+      // Done; Done is the only commit. Send Data keeps its own send button.
+      if (!showSendModeToggle) {
+        let editing = false;
+        let committed = input.value;
+        const paintIdle = function() {
+          editing = false;
+          input.readOnly = true;
+          input.value = committed;
+          valueEl.dataset.liveValue = committed;
+          if (!sendBtn) return;
+          sendBtn.dataset.editState = 'idle';
+          sendBtn.classList.remove('is-pressed');
+          sendBtn.setAttribute('aria-label', 'Edit ' + (card.dataset.paramName || 'parameter'));
+          sendBtn.innerHTML = iconSvg('edit') + '<span>Edit</span>';
+        };
+        const paintEditing = function() {
+          editing = true;
+          input.readOnly = false;
+          if (!sendBtn) return;
+          sendBtn.dataset.editState = 'editing';
+          sendBtn.setAttribute('aria-label', 'Done ' + (card.dataset.paramName || 'parameter'));
+          sendBtn.innerHTML = iconSvg('check') + '<span>Done</span>';
+          input.focus();
+          if (typeof input.select === 'function') input.select();
+        };
+        const commitDone = function() {
+          committed = input.value;
+          valueEl.dataset.liveValue = committed;
+          getComponentOverride(card.dataset.paramKey).value = committed;
+          generateSchema();
+          paintIdle();
+        };
+        input.addEventListener('keydown', function(event) {
+          if (!editing) return;
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commitDone();
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            input.value = committed;
+            paintIdle();
+          }
+        });
+        if (sendBtn) {
+          sendBtn.addEventListener('click', function(event) {
+            event.stopPropagation();
+            event.preventDefault();
+            if (!editing) {
+              paintEditing();
+              return;
+            }
+            commitDone();
+          });
+        }
+        paintIdle();
+        return;
+      }
 
       const fieldRoot = valueEl.querySelector('.param-send-field') || valueEl;
       const previewValue = valueEl.querySelector('.param-send-hex-preview-value');
@@ -21719,7 +22143,6 @@ if (!function_exists('view_ui_icon')) {
           commit({ convertForSend: showSendModeToggle });
         }
       });
-      const sendBtn = valueEl.querySelector('.param-send-btn');
       if (sendBtn) {
         sendBtn.addEventListener('click', function(event) {
           event.stopPropagation();
@@ -21738,7 +22161,31 @@ if (!function_exists('view_ui_icon')) {
         applyParameterComponentType(card, getResolvedParamComponentType(card));
       });
       resizeAllCmdConsoleFields(phoneShell);
+      renderAllGetStatusConsoles(phoneShell);
       bindGetStatusResponseDropdown();
+    }
+
+    function ensureGetStatusConsolePanel(group) {
+      if (!group) return null;
+      let panel = group.querySelector('.get-status-response-panel');
+      if (panel) return panel;
+      const stack = group.querySelector('.param-component-stack') || group;
+      const commandCard = group.querySelector('.param-card[data-get-status-command="1"]');
+      panel = document.createElement('div');
+      panel.className = 'get-status-response-panel';
+      panel.dataset.expanded = '0';
+      panel.innerHTML = '<div class="get-status-response-inner">'
+        + '<div class="param-cmd-console get-status-console param-component" data-get-status-console="1">'
+        + '<span class="param-cmd-prompt" aria-hidden="true">&gt;</span>'
+        + '<pre class="get-status-console-lines get-status-console-input" aria-label="Check status console"></pre>'
+        + '</div></div>';
+      if (commandCard && commandCard.parentNode === stack) {
+        if (commandCard.nextSibling) stack.insertBefore(panel, commandCard.nextSibling);
+        else stack.appendChild(panel);
+      } else {
+        stack.appendChild(panel);
+      }
+      return panel;
     }
 
     function setGetStatusResponseOpen(panel, open) {
@@ -21748,27 +22195,43 @@ if (!function_exists('view_ui_icon')) {
       panel.classList.toggle('is-open', nextOpen);
       panel.dataset.expanded = nextOpen ? '1' : '0';
       if (group) group.classList.toggle('is-response-open', nextOpen);
+      if (group && nextOpen) renderGetStatusConsole(group);
       if (!group) return;
       group.querySelectorAll('.param-card[data-get-status-command="1"]').forEach(function(card) {
-        const button = card.querySelector('.param-button, .elevated-action-btn, .power-button-ui, .action-dot, button');
+        const button = card.querySelector('.check-status-btn, .param-button, .elevated-action-btn, .power-button-ui, .action-dot, button');
         if (button) button.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
       });
+    }
+
+    function toggleGetStatusConsoleForCard(commandCard) {
+      if (!commandCard) return false;
+      const group = commandCard.closest('.param-group-card')
+        || commandCard.closest('[data-get-status="1"]');
+      if (!group) return false;
+      const panel = ensureGetStatusConsolePanel(group);
+      if (!panel) return false;
+      setGetStatusResponseOpen(panel, panel.dataset.expanded !== '1' && !panel.classList.contains('is-open'));
+      return true;
     }
 
     function bindGetStatusResponseDropdown() {
       if (window.__getStatusResponseDropdownBound) return;
       window.__getStatusResponseDropdownBound = true;
       document.addEventListener('click', function(event) {
-        const commandCard = event.target.closest && event.target.closest('.param-card[data-get-status-command="1"]');
+        const checkBtn = event.target.closest && event.target.closest('.check-status-btn');
+        const commandCard = checkBtn
+          ? (checkBtn.closest('.param-card[data-get-status-command="1"]') || checkBtn.closest('.param-card'))
+          : (event.target.closest && event.target.closest('.param-card[data-get-status-command="1"]'));
         if (!commandCard) return;
-        // Icon picker / component edit must not toggle the response dropdown.
+        // Icon picker / component edit must not toggle the response console.
         if (event.target.closest('.param-icon, [data-icon-picker-trigger], .param-component-edit, .param-meta')) return;
-        const group = commandCard.closest('.param-group-card');
-        const panel = group ? group.querySelector('.get-status-response-panel') : null;
-        if (!panel) return;
-        // Whole command card toggles open/close (same as app onTap toggle:true).
+        if (!commandCard.matches('[data-get-status-command="1"]')
+          && !(commandCard.closest && commandCard.closest('.param-group-card[data-get-status="1"]'))) {
+          return;
+        }
         event.preventDefault();
-        setGetStatusResponseOpen(panel, panel.dataset.expanded !== '1' && !panel.classList.contains('is-open'));
+        event.stopPropagation();
+        toggleGetStatusConsoleForCard(commandCard);
       }, true);
     }
 
@@ -21866,8 +22329,120 @@ if (!function_exists('view_ui_icon')) {
       valueEl.textContent = current || '—';
     }
 
+    function applyCheckStatusButton(card) {
+      if (!card) return;
+      const mainRow = ensureParamMainRow(card);
+      removeParamAccessories(card);
+      card.classList.remove('layout-stacked', 'is-registered-component', 'has-push-button');
+      card.querySelectorAll('.action-dot, .power-button-ui, .param-dropdown, .toggle-visual').forEach(function(node) {
+        node.remove();
+      });
+      const label = card.querySelector('.field-label');
+      const apiName = String(card.dataset.paramName || '').trim();
+      if (label && apiName) label.textContent = apiName;
+      let button = mainRow.querySelector('.check-status-btn');
+      if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'elevated-action-btn param-component check-status-btn';
+        button.textContent = 'Check Status';
+        button.setAttribute('aria-label', 'Check Status');
+        button.setAttribute('aria-expanded', 'false');
+        mainRow.appendChild(button);
+      }
+      const group = card.closest('.param-group-card') || card.closest('[data-get-status="1"]');
+      if (group) ensureGetStatusConsolePanel(group);
+    }
+
+    function readStatusCardValue(card) {
+      if (!card) return '';
+      const select = card.querySelector('select');
+      if (select) {
+        const option = select.options && select.selectedIndex >= 0 ? select.options[select.selectedIndex] : null;
+        const selected = option && !option.disabled ? String(option.text || option.value || '').trim() : '';
+        if (selected && selected.toLowerCase() !== 'choose') return selected;
+      }
+      const field = card.querySelector('.param-cmd-input, textarea, .param-text-input');
+      if (field && String(field.value || '').trim()) return String(field.value).trim();
+      const valueEl = card.querySelector('.field-value');
+      if (valueEl) {
+        const copy = valueEl.cloneNode(true);
+        copy.querySelectorAll('input, select, textarea, button, .param-value-loading').forEach(function(node) {
+          node.remove();
+        });
+        const text = String(copy.textContent || '').replace(/\s+/g, ' ').trim();
+        if (text && text !== 'Loading…' && text !== '--') return text;
+      }
+      return String(card.dataset.componentValue || '').trim();
+    }
+
+    function buildGetStatusConsoleLineHtml(line) {
+      const raw = String(line == null ? '' : line);
+      const eq = raw.indexOf('=');
+      const key = eq === -1 ? raw : raw.slice(0, eq);
+      const value = eq === -1 ? '' : raw.slice(eq + 1);
+      return '<span class="get-status-line">'
+        + '<span class="get-status-key">' + escapeHtml(key) + '</span>'
+        + '<span class="get-status-eq">=</span>'
+        + '<span class="get-status-val">' + escapeHtml(value || '--') + '</span>'
+        + '</span>';
+    }
+
+    function renderGetStatusConsole(group) {
+      if (!group) return;
+      ensureGetStatusConsolePanel(group);
+      let output = group.querySelector('.get-status-console-input, .get-status-console-lines');
+      const shell = group.querySelector('.get-status-console');
+      if (shell && output && output.tagName === 'TEXTAREA') {
+        const next = document.createElement('pre');
+        next.className = 'get-status-console-lines get-status-console-input';
+        next.setAttribute('aria-label', 'Check status console');
+        output.replaceWith(next);
+        output = next;
+      }
+      if (!output) return;
+      const lines = [];
+      group.querySelectorAll('.param-card.is-get-status-response, .param-card[data-api-ui-source="response"]').forEach(function(card) {
+        let fieldDesc = '';
+        let fieldName = '';
+        try {
+          const meta = card.dataset.apiMeta ? JSON.parse(card.dataset.apiMeta) : null;
+          if (meta && typeof meta === 'object') {
+            fieldDesc = String(meta.field_description || '').trim();
+            fieldName = String(meta.field_name || '').trim();
+          }
+        } catch (e) {}
+        const labelEl = card.querySelector('.field-label');
+        const token = statusConsoleToken([
+          fieldDesc,
+          fieldName,
+          card.dataset.componentLabel,
+          labelEl ? labelEl.textContent : ''
+        ]);
+        if (!token || token === 'checkstatus' || token === 'commandgetstatus') return;
+        const value = String(readStatusCardValue(card) || '').trim().toLowerCase();
+        lines.push(token + '=' + (value || '--'));
+      });
+      const finalLines = lines.length ? lines : ['status=--'];
+      output.innerHTML = finalLines.map(buildGetStatusConsoleLineHtml).join('');
+    }
+
+    function renderAllGetStatusConsoles(root) {
+      const scope = root && root.querySelectorAll ? root : document;
+      scope.querySelectorAll('.param-group-card.is-get-status-group, .param-group-card[data-get-status="1"]').forEach(function(group) {
+        ensureGetStatusConsolePanel(group);
+        renderGetStatusConsole(group);
+      });
+    }
+
     function applyParameterComponentType(card, type) {
       if (!card || !type) return;
+      if (String(card.dataset.getStatusCommand || '') === '1') {
+        applyCheckStatusButton(card);
+        const group = card.closest('.param-group-card');
+        if (group) renderGetStatusConsole(group);
+        return;
+      }
       if (type === 'auto' || type === 'value') {
         type = detectParamComponentType(card);
       }
@@ -25975,6 +26550,7 @@ if (!function_exists('view_ui_icon')) {
               if (protocolAccessIsWritable(meta)) {
                 component.events = [
                   { event: 'onChanged', action: { type: 'update', binding: binding } },
+                  { event: 'onChangeEnd', action: { type: 'send', binding: binding } },
                   { event: 'onValueCommitted', action: { type: 'send', binding: binding } }
                 ];
               }
@@ -26047,7 +26623,7 @@ if (!function_exists('view_ui_icon')) {
           defaultMode: 'system',
           followSystem: true,
           watchOsAppearance: true,
-          studioMode: currentTheme.themeMode || 'dark',
+          studioMode: canonicalStudioMode(currentTheme.themeMode) || 'dark',
           tokens: {
             colors: {
               primary: currentTheme.accentColor,
@@ -26344,7 +26920,7 @@ if (!function_exists('view_ui_icon')) {
           'Never persist accessToken, routerPassword, or devicePop. dataSources.wifiConfig is post-provision status only.',
           'After provisioning success, enable mqtt/deviceCommands and bind live control through state.parameters.',
           'extensions.serverDrivenUi is optional/legacy — productionReady is based on ui.widgetTree.',
-          'Get Status (app developer): Command controls expose component.props.revealsResponse + revealBinding and an onTap action { type:"update", binding:"state.getStatusResponse.<slug>.open", toggle:true }. On every tap flip that boolean (do not only set true). Response controls use visibleWhen / revealBinding and start with state.getStatusResponse.<slug>.open = false. Do not collapse the command tap target.'
+          'Get Status (app developer): Keep the card/API title as Command Get Status (parameterName). Only the button text is Check Status (component.props.buttonText). It exposes component.props.revealsResponse + revealBinding and an onTap action { type:"update", binding:"state.getStatusResponse.<slug>.open", toggle:true }. On every tap flip that boolean (do not only set true). Response controls stay in the schema with the same parameters, bindings, and component types. Prefer one read-only console from component.props.statusConsoleText / statusConsoleLines (fallback: each statusConsoleLine), example childlock=on. Do not render response fields as dropdowns, switches, or sliders. They use visibleWhen / revealBinding and start with state.getStatusResponse.<slug>.open = false. Do not collapse the Check Status button.'
         ]
       };
       schema.extensions.notes = 'v4 device-ui contract: production Flutter renders ui.widgetTree. extensions.serverDrivenUi is not the production entry (rendererContract.productionReady tracks ui.widgetTree).';
@@ -27319,7 +27895,7 @@ if (!function_exists('view_ui_icon')) {
           defaultMode: 'system',
           followSystem: true,
           watchOsAppearance: true,
-          studioMode: currentTheme.themeMode || 'dark',
+          studioMode: canonicalStudioMode(currentTheme.themeMode) || 'dark',
           backgroundType: currentTheme.backgroundType || 'gradient',
           tokens: {
             topbarColor: currentTheme.topbarColor,
@@ -28474,25 +29050,6 @@ if (!function_exists('view_ui_icon')) {
         topbarColor: '#020617', accentColor: '#60A5FA', secondaryColor: '#64748B', buttonBgColor: '#2563EB',
         buttonTextColor: '#FFFFFF', iconColor: '#60A5FA', borderColor: '#334155', toggleOnColor: '#60A5FA', toggleOffColor: '#475569',
         fontFamily: 'Plus Jakarta Sans', fontWeight: 500, shadowStrength: 50
-      },
-      ocean: {
-        themeMode: 'ocean', backgroundType: 'gradient', backgroundColor: '#EFF6FF', gradientColor: '#DBEAFE',
-        shellColor: '#F8FAFC', cardColor: '#FFFFFF', textColor: '#0F172A', mutedTextColor: '#64748B',
-        topbarColor: '#1E3A8A', accentColor: '#2563EB', secondaryColor: '#93C5FD', buttonBgColor: '#2563EB',
-        buttonTextColor: '#FFFFFF', iconColor: '#2563EB', borderColor: '#BFDBFE', fontFamily: 'Plus Jakarta Sans', fontWeight: 500
-      },
-      nature: {
-        themeMode: 'nature', backgroundType: 'gradient', backgroundColor: '#ECFDF5', gradientColor: '#D1FAE5',
-        shellColor: '#F0FDF4', cardColor: '#FFFFFF', textColor: '#0F172A', mutedTextColor: '#64748B',
-        topbarColor: '#064E3B', accentColor: '#2563EB', secondaryColor: '#6EE7B7', buttonBgColor: '#2563EB',
-        buttonTextColor: '#FFFFFF', iconColor: '#2563EB', borderColor: '#A7F3D0', fontFamily: 'Plus Jakarta Sans', fontWeight: 500
-      },
-      glass: {
-        themeMode: 'glass', backgroundType: 'gradient', backgroundColor: '#F8FAFC', gradientColor: '#E2E8F0',
-        shellColor: '#F8FAFC', cardColor: 'rgba(255,255,255,0.82)', textColor: '#0F172A', mutedTextColor: '#64748B',
-        topbarColor: '#1E293B', accentColor: '#475569', secondaryColor: '#94A3B8', buttonBgColor: '#334155',
-        buttonTextColor: '#FFFFFF', iconColor: '#334155', borderColor: '#CBD5E1', cardBlur: 12, shadowStrength: 36,
-        fontFamily: 'Plus Jakarta Sans', fontWeight: 500
       }
     };
 

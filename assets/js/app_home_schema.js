@@ -3334,7 +3334,7 @@
       featureCards: [
         {
           id: 'professional-space',
-          title: 'Professional Space',
+          title: 'Grid-one',
           subtitle: 'Discover people, opportunities and grow your career.',
           iconToken: 'user',
           ctaLabel: 'Explore Now',
@@ -3346,7 +3346,7 @@
         },
         {
           id: 'circle-connect',
-          title: 'Circle Connect',
+          title: 'Grid-Chat',
           subtitle: 'Meaningful conversations. Stronger circles.',
           iconToken: 'users',
           ctaLabel: 'Explore Now',
@@ -3363,40 +3363,7 @@
         seeAllLabel: 'View All',
         viewAllLabel: 'View All Updates',
         seeAllActionId: 'grid-see-all-exploring',
-        items: [
-          {
-            id: 'professional-message',
-            title: 'Messages',
-            subtitle: 'Professional Space • No new messages',
-            iconToken: 'message',
-            color: '#5b6cff',
-            actionId: 'grid-open-professional-message'
-          },
-          {
-            id: 'professional-call',
-            title: 'Calls',
-            subtitle: 'Professional Space • No new calls',
-            iconToken: 'phone',
-            color: '#5b6cff',
-            actionId: 'grid-open-professional-call'
-          },
-          {
-            id: 'circle-message',
-            title: 'Messages',
-            subtitle: 'Circle Connect • No new messages',
-            iconToken: 'message',
-            color: '#ea580c',
-            actionId: 'grid-open-circle-message'
-          },
-          {
-            id: 'circle-call',
-            title: 'Calls',
-            subtitle: 'Circle Connect • No new calls',
-            iconToken: 'phone',
-            color: '#ea580c',
-            actionId: 'grid-open-circle-call'
-          }
-        ]
+        items: []
       },
       quote: {
         text: 'Connections turn potential into progress.',
@@ -3405,9 +3372,28 @@
     };
   }
 
+  function isLegacyEmptyUpdateItem(item) {
+    if (!item || typeof item !== 'object') return true;
+    var id = String(item.id || '');
+    if (id === 'professional-message' || id === 'professional-call'
+      || id === 'circle-message' || id === 'circle-call') {
+      return true;
+    }
+    var preview = String(item.preview || item.subtitle || '').toLowerCase();
+    return preview.indexOf('no new messages') !== -1 || preview.indexOf('no new calls') !== -1;
+  }
+
+  function sanitizeExploringItems(items) {
+    if (!Array.isArray(items)) return [];
+    return items.filter(function (item) { return !isLegacyEmptyUpdateItem(item); });
+  }
+
   function resolveGridPageContent(layout) {
     var defaults = getDefaultGridPageContent();
     var page = (layout && layout.gridPage && typeof layout.gridPage === 'object') ? layout.gridPage : {};
+    var rawItems = (page.exploring && Array.isArray(page.exploring.items) && page.exploring.items.length)
+      ? page.exploring.items
+      : defaults.exploring.items;
     return {
       id: page.id || defaults.id,
       routeId: page.routeId || defaults.routeId,
@@ -3415,9 +3401,7 @@
       featureCards: Array.isArray(page.featureCards) && page.featureCards.length ? page.featureCards : defaults.featureCards,
       stats: [],
       exploring: Object.assign({}, defaults.exploring, page.exploring || {}, {
-        items: (page.exploring && Array.isArray(page.exploring.items) && page.exploring.items.length)
-          ? page.exploring.items
-          : defaults.exploring.items
+        items: sanitizeExploringItems(rawItems)
       }),
       quote: Object.assign({}, defaults.quote, page.quote || {})
     };
@@ -3486,13 +3470,13 @@
         type: 'open-url',
         url: circleUrl,
         route: circleUrl,
-        title: 'Circle Connect',
+        title: 'Grid-Chat',
         openIn: 'inAppWebView',
         webView: { javaScriptEnabled: true, sharedCookies: true, clearCache: false },
         destination: {
           url: circleUrl,
           openIn: 'inAppWebView',
-          title: 'Circle Connect',
+          title: 'Grid-Chat',
           sharedCookies: true
         }
       },

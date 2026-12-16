@@ -64,6 +64,22 @@ class DeviceUiSchemaNormalizer
     ];
 
     /**
+     * Raw test_nodes node_details for this normalize() call.
+     * Studio defaults must not replace these readings on the way out.
+     *
+     * @var array<int, array<string, mixed>>
+     */
+    private static $liveTestNodesDetails = [];
+
+    /**
+     * True when this normalize() call removed a choice list that had been copied
+     * from a sibling dropdown onto a slider, button, or other non-choice field.
+     *
+     * @var bool
+     */
+    private static $strippedInheritedChoiceLists = false;
+
+    /**
      * @param array  $schema  Decoded schema document.
      * @param string $modelNo Model the app actually requested.
      * @param string $nodeId  Node the app actually opened.
@@ -85,6 +101,9 @@ class DeviceUiSchemaNormalizer
             'iconFallbacks'      => [],
             'cardStylesApplied'  => 0,
         ];
+        self::$strippedInheritedChoiceLists = false;
+
+        self::$liveTestNodesDetails = [];
 
         // pagePager hard-fails without these tokens. Fill only missing keys so
         // Studio-authored themes keep their values; auto/bootstrap schemas render.
@@ -183,6 +202,10 @@ class DeviceUiSchemaNormalizer
         // Move only the later colliding slot. Same keys, no invented protocol bytes.
         $overlapReport = ['repairedByteFields' => []];
         $schema = self::repairKnownCommandFrames($schema, $overlapReport);
+        // Colour sliders must send while dragging. Published events were built
+        // from schema type "slider", which dropped onChanged→send. Debounce is
+        // per colour control so other sliders still send only on release.
+        $schema = self::applyColorDragSendContract($schema);
         // Recompute writeReady / missingFrameValues AFTER overlap repair so the
         // app does not see stale overlap errors or null writeReady flags.
         $schema = self::recordValidation($schema, $report);
@@ -222,8 +245,374 @@ class DeviceUiSchemaNormalizer
         // After every frame rebuild: page keys, Data/Toggle Switch strings,
         // Get Status trigger, and Device Communication match legacy test_nodes.
         $schema = self::alignLegacyAppSchemaContract($schema, $modelNo);
+        // After every frame/value rewrite: own-field values, per-row widgets,
+        // and the "{count} UI" badge. No new schema keys.
+        $schema = self::syncControlDisplayFromFrames($schema);
+        $schema = self::repairCopiedControlPresentation($schema);
+        // Studio rebuilds above can put saved defaults back onto node_details.
+        // Put the test_nodes readings back onto the same fields, then mirror
+        // them onto controls. No keys are added or removed.
+        $schema = self::applyLiveTestNodesFieldValues($schema);
+        $schema = self::applyV2DisplayHandlers($schema);
+        $schema = self::syncControlDisplayFromFrames($schema);
+        $schema = self::syncOnlineStateFromConnectivity($schema);
+        // The app socket writes into node_details by the device's exact page
+        // and frame names, then into state.parameters. Studio titles and a
+        // finished control value stop that update from reaching the screen.
+        $schema = self::alignFramesToDeviceMessage($schema);
+        $schema = self::openControlsForLiveSocket($schema);
+        // Last: a shared command frame must keep each option list on the field
+        // that owns it. Already-saved schemas still have the copied lists.
+        $schema = self::stripInheritedChoiceLists($schema);
 
         return $schema;
+    }
+
+    public static function inheritedChoiceListsStripped()
+    {
+        return self::$strippedInheritedChoiceLists === true;
+    }
+
+    /**
+     * Keep a choice list on the dropdown that owns it. A shared command frame
+     * used to copy that list onto every empty Data/Trigger slot, so sliders and
+     * buttons published the same colours. Already-saved schemas are corrected
+     * here; a list that is not a copy of a sibling choice field is left alone.
+     */
+    private static function stripInheritedChoiceLists(array $schema)
+    {
+        if (isset($schema['controls']) && is_array($schema['controls'])) {
+            foreach ($schema['controls'] as $index => $control) {
+                if (!is_array($control)) {
+                    continue;
+                }
+                if (isset($control['deviceFrame']) && is_array($control['deviceFrame'])) {
+                    $control['deviceFrame'] = self::stripInheritedChoiceListsFromFrame($control['deviceFrame']);
+                }
+                if (isset($control['protocolMeta']['frame']) && is_array($control['protocolMeta']['frame'])) {
+                    $control['protocolMeta']['frame'] = self::stripInheritedChoiceListsFromFrame($control['protocolMeta']['frame']);
+                }
+                $schema['controls'][$index] = self::stripInheritedChoiceListsFromControl($control);
+            }
+        }
+
+        if (isset($schema['deviceConfig']['devices']) && is_array($schema['deviceConfig']['devices'])) {
+            foreach ($schema['deviceConfig']['devices'] as $deviceIndex => $device) {
+                if (!is_array($device) || !isset($device['pages']) || !is_array($device['pages'])) {
+                    continue;
+                }
+                $schema['deviceConfig']['devices'][$deviceIndex]['pages'] = self::stripInheritedChoiceListsFromPages($device['pages']);
+            }
+        }
+
+        foreach (['node_details', 'v2_node_details'] as $detailKey) {
+            if (!isset($schema[$detailKey]) || !is_array($schema[$detailKey])) {
+                continue;
+            }
+            foreach ($schema[$detailKey] as $nodeIndex => $node) {
+                if (!is_array($node) || !isset($node['config']['devices']) || !is_array($node['config']['devices'])) {
+                    continue;
+                }
+                foreach ($node['config']['devices'] as $deviceIndex => $device) {
+                    if (!is_array($device) || !isset($device['pages']) || !is_array($device['pages'])) {
+                        continue;
+                    }
+                    $schema[$detailKey][$nodeIndex]['config']['devices'][$deviceIndex]['pages'] = self::stripInheritedChoiceListsFromPages($device['pages']);
+                }
+            }
+        }
+
+        return $schema;
+    }
+
+    private static function stripInheritedChoiceListsFromPages(array $pages)
+    {
+        foreach ($pages as $pageKey => $entries) {
+            if (!is_array($entries)) {
+                continue;
+            }
+            foreach ($entries as $entryIndex => $entry) {
+                if (!is_array($entry) || !isset($entry['frame']) || !is_array($entry['frame'])) {
+                    continue;
+                }
+                $pages[$pageKey][$entryIndex]['frame'] = self::stripInheritedChoiceListsFromFrame($entry['frame']);
+            }
+        }
+
+        return $pages;
+    }
+
+    private static function stripInheritedChoiceListsFromFrame(array $frame)
+    {
+        foreach (['commands', 'response', 'error'] as $bucket) {
+            if (!isset($frame[$bucket]) || !is_array($frame[$bucket])) {
+                continue;
+            }
+            $frame[$bucket] = self::stripInheritedChoiceListsFromFields($frame[$bucket]);
+        }
+
+        return $frame;
+    }
+
+    private static function stripInheritedChoiceListsFromFields(array $fields)
+    {
+        $patterns = self::choicePatternsFromFields($fields);
+        if ($patterns === []) {
+            return $fields;
+        }
+        foreach ($fields as $index => $field) {
+            if (!is_array($field) || self::frameFieldIsChoice($field)) {
+                continue;
+            }
+            $tokens = self::normalizedChoiceTokens(isset($field['asperui']) ? $field['asperui'] : (isset($field['items']) ? $field['items'] : []));
+            if (!self::choiceTokensAreInherited($tokens, $patterns)) {
+                continue;
+            }
+            self::assignEmptyChoiceList($fields[$index], 'asperui');
+            self::assignEmptyChoiceList($fields[$index], 'asperui_values');
+            self::assignEmptyChoiceList($fields[$index], 'sno_asperui');
+            self::assignEmptyChoiceList($fields[$index], 'items');
+            self::assignEmptyChoiceList($fields[$index], 'item_values');
+            self::assignEmptyChoiceList($fields[$index], 'options');
+        }
+
+        return $fields;
+    }
+
+    private static function stripInheritedChoiceListsFromControl(array $control)
+    {
+        $frame = isset($control['deviceFrame']) && is_array($control['deviceFrame'])
+            ? $control['deviceFrame']
+            : (isset($control['protocolMeta']['frame']) && is_array($control['protocolMeta']['frame']) ? $control['protocolMeta']['frame'] : []);
+        $patterns = self::choicePatternsFromFields(isset($frame['commands']) && is_array($frame['commands']) ? $frame['commands'] : []);
+        if ($patterns === []) {
+            return $control;
+        }
+
+        if (!self::controlIsChoice($control)) {
+            $ownLists = [];
+            if (isset($control['options'])) {
+                $ownLists[] = $control['options'];
+            }
+            if (isset($control['protocolMeta']['items'])) {
+                $ownLists[] = $control['protocolMeta']['items'];
+            }
+            $inherited = false;
+            foreach ($ownLists as $list) {
+                if (self::choiceTokensAreInherited(self::normalizedChoiceTokens($list), $patterns)) {
+                    $inherited = true;
+                    break;
+                }
+            }
+            if ($inherited) {
+                self::assignEmptyChoiceList($control, 'options');
+                if (isset($control['protocolMeta']) && is_array($control['protocolMeta'])) {
+                    self::assignEmptyChoiceList($control['protocolMeta'], 'items');
+                    self::assignEmptyChoiceList($control['protocolMeta'], 'item_values');
+                    self::assignEmptyChoiceList($control['protocolMeta'], 'sno_asperui');
+                }
+                if (isset($control['component']) && is_array($control['component'])) {
+                    self::assignEmptyChoiceList($control['component'], 'options');
+                    if (isset($control['component']['props']) && is_array($control['component']['props'])) {
+                        self::assignEmptyChoiceList($control['component']['props'], 'options');
+                    }
+                    if (isset($control['component']['widgetTree']['properties']['props'])
+                        && is_array($control['component']['widgetTree']['properties']['props'])
+                    ) {
+                        self::assignEmptyChoiceList($control['component']['widgetTree']['properties']['props'], 'options');
+                    }
+                }
+            }
+        }
+
+        if (isset($control['protocolMeta']['ui_components']) && is_array($control['protocolMeta']['ui_components'])) {
+            foreach ($control['protocolMeta']['ui_components'] as $index => $component) {
+                if (!is_array($component) || self::uiTypeIsChoice(isset($component['ui_type']) ? $component['ui_type'] : '')) {
+                    continue;
+                }
+                $tokens = self::normalizedChoiceTokens(isset($component['items']) ? $component['items'] : []);
+                if (!self::choiceTokensAreInherited($tokens, $patterns)) {
+                    continue;
+                }
+                self::assignEmptyChoiceList($control['protocolMeta']['ui_components'][$index], 'items');
+                self::assignEmptyChoiceList($control['protocolMeta']['ui_components'][$index], 'item_values');
+                self::assignEmptyChoiceList($control['protocolMeta']['ui_components'][$index], 'sno_asperui');
+            }
+        }
+
+        return $control;
+    }
+
+    private static function choicePatternsFromFields(array $fields)
+    {
+        $patterns = [];
+        foreach ($fields as $field) {
+            if (!is_array($field) || !self::frameFieldIsChoice($field)) {
+                continue;
+            }
+            $pattern = self::normalizedChoiceTokens(isset($field['asperui']) ? $field['asperui'] : (isset($field['items']) ? $field['items'] : []));
+            if (count($pattern) >= 2) {
+                $patterns[] = $pattern;
+            }
+        }
+
+        return $patterns;
+    }
+
+    private static function frameFieldIsChoice(array $field)
+    {
+        $uiType = isset($field['ui_type']) ? $field['ui_type'] : (isset($field['uiType']) ? $field['uiType'] : '');
+
+        return self::uiTypeIsChoice($uiType);
+    }
+
+    private static function controlIsChoice(array $control)
+    {
+        $parts = [
+            isset($control['componentType']) ? $control['componentType'] : '',
+            isset($control['catalogComponentType']) ? $control['catalogComponentType'] : '',
+            isset($control['protocolMeta']['ui_type']) ? $control['protocolMeta']['ui_type'] : '',
+        ];
+
+        return self::uiTypeIsChoice(implode(' ', $parts));
+    }
+
+    private static function uiTypeIsChoice($uiType)
+    {
+        $ui = strtolower(trim((string) $uiType));
+        if ($ui === '' || $ui === 'none') {
+            return false;
+        }
+        foreach (['drop', 'select', 'segment', 'notification', 'radio', 'enum'] as $needle) {
+            if (strpos($ui, $needle) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function choiceTokensAreInherited(array $own, array $patterns)
+    {
+        if (count($own) < 2 || $patterns === []) {
+            return false;
+        }
+        $candidates = $patterns;
+        $concatenated = [];
+        foreach ($patterns as $pattern) {
+            foreach ($pattern as $token) {
+                $concatenated[] = $token;
+            }
+        }
+        if (count($concatenated) >= 2) {
+            $candidates[] = $concatenated;
+        }
+        foreach ($candidates as $pattern) {
+            if (self::tokensRepeatPattern($own, $pattern)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function tokensRepeatPattern(array $own, array $pattern)
+    {
+        $patternCount = count($pattern);
+        $ownCount = count($own);
+        if ($patternCount < 2 || $ownCount < 2 || ($ownCount % $patternCount) !== 0) {
+            return false;
+        }
+        $repeats = (int) ($ownCount / $patternCount);
+        for ($repeat = 0; $repeat < $repeats; $repeat++) {
+            for ($index = 0; $index < $patternCount; $index++) {
+                if ($own[($repeat * $patternCount) + $index] !== $pattern[$index]) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static function normalizedChoiceTokens($raw)
+    {
+        $tokens = [];
+        foreach (self::expandChoiceTokens($raw) as $token) {
+            $token = strtolower(trim((string) $token));
+            if ($token !== '') {
+                $tokens[] = $token;
+            }
+        }
+
+        return $tokens;
+    }
+
+    private static function expandChoiceTokens($raw)
+    {
+        $items = [];
+        if (is_array($raw)) {
+            $items = $raw;
+        } elseif (is_scalar($raw) && trim((string) $raw) !== '') {
+            $items = [$raw];
+        }
+        $expanded = [];
+        foreach ($items as $item) {
+            if (is_array($item)) {
+                if (isset($item['label']) && is_scalar($item['label'])) {
+                    $item = $item['label'];
+                } else {
+                    continue;
+                }
+            }
+            if (!is_scalar($item)) {
+                continue;
+            }
+            $text = trim((string) $item);
+            if ($text === '' || $text === '[]' || $text === '{}') {
+                continue;
+            }
+            if (preg_match('/^(\[[^\[\]]*\]){2,}$/', $text) === 1
+                && preg_match_all('/\[([^\[\]]*)\]/', $text, $matches)
+            ) {
+                foreach ($matches[1] as $part) {
+                    $part = trim((string) $part);
+                    if ($part !== '') {
+                        $expanded[] = $part;
+                    }
+                }
+                continue;
+            }
+            if (strpos($text, ',') !== false && strpos($text, '[') === false) {
+                foreach (explode(',', $text) as $part) {
+                    $part = trim($part);
+                    if ($part !== '') {
+                        $expanded[] = $part;
+                    }
+                }
+                continue;
+            }
+            $expanded[] = $text;
+        }
+
+        return $expanded;
+    }
+
+    private static function assignEmptyChoiceList(array &$holder, $key)
+    {
+        if (!array_key_exists($key, $holder)) {
+            return;
+        }
+        $current = $holder[$key];
+        if ($current === [] || $current === null || $current === '') {
+            if ($current !== []) {
+                $holder[$key] = [];
+            }
+
+            return;
+        }
+        $holder[$key] = [];
+        self::$strippedInheritedChoiceLists = true;
     }
 
     /**
@@ -1083,6 +1472,13 @@ class DeviceUiSchemaNormalizer
                 $showCount = ($groupCounts[$groupKey] ?? 0) > 1;
             }
             $control['showGroupCount'] = $showCount;
+            if (!isset($control['props']) || !is_array($control['props'])) {
+                $control['props'] = [];
+            }
+            // The app reads controls[].props. Keep it identical to component.props
+            // so a stale hideGroupCount cannot hide the multi-row badge.
+            $control['props']['showGroupCount'] = $showCount;
+            $control['props']['hideGroupCount'] = !$showCount;
             if (!isset($control['component']) || !is_array($control['component'])) {
                 $control['component'] = [];
             }
@@ -1211,7 +1607,7 @@ class DeviceUiSchemaNormalizer
             }
             $type = strtolower((string) ($control['componentType'] ?? $control['catalogComponentType'] ?? ''));
             $typeKey = str_replace(['_', '-'], '', $type);
-            $skipLoadingTypes = in_array($typeKey, ['toggleswitch', 'switch', 'button', 'pushbutton', 'elevatedbutton'], true);
+            $skipLoadingTypes = in_array($typeKey, ['toggleswitch', 'switch', 'button', 'pushbutton', 'elevatedbutton', 'dropdown', 'segmented', 'notification'], true);
             $writable = self::isWritableControl($control);
             $skipWritableText = $writable && in_array($typeKey, ['entertext', 'textfield', 'cmd'], true);
 
@@ -1267,15 +1663,13 @@ class DeviceUiSchemaNormalizer
             $control['component']['props']['loading'] = true;
             $control['component']['props']['loadingText'] = 'Loading...';
             $control['component']['props']['placeholder'] = 'Loading...';
-            if (isset($schema['state']['device']['parameters']) && is_array($schema['state']['device']['parameters'])) {
-                $paramKey = trim((string) ($control['parameterKey'] ?? ''));
-                if ($paramKey === '' && !empty($control['binding'])) {
-                    $paramKey = preg_replace('/^device\.parameters\./', '', (string) $control['binding']);
-                }
-                if ($paramKey !== '' && array_key_exists($paramKey, $schema['state']['device']['parameters'])) {
-                    $schema['state']['device']['parameters'][$paramKey] = null;
-                }
+            $paramKey = trim((string) ($control['parameterKey'] ?? ''));
+            if ($paramKey === '' && !empty($control['binding'])) {
+                $paramKey = preg_replace('/^device\.parameters\./', '', (string) $control['binding']);
             }
+            // Clear every bag the app binds. Leaving 0000 in state.parameters
+            // made one widget show the wire while another showed Loading...
+            self::writeExistingParameterValue($schema, $paramKey, null);
             $schema['controls'][$index] = $control;
         }
 
@@ -1292,6 +1686,11 @@ class DeviceUiSchemaNormalizer
         if ($text === '' || $text === '--' || strtolower($text) === 'null' || strtolower($text) === 'undefined') {
             return true;
         }
+        // A real zero reading ("0", "0.0") must stay visible. Only multi-byte
+        // wire padding (00 / 0000 / 00000000) is still "not loaded".
+        if ($text === '0' || $text === '0.0' || $text === '0.00' || $text === '0.000') {
+            return false;
+        }
         // Option-list dumps are not real readings.
         if (class_exists(DeviceUiDisplaySanitizer::class, false)
             && DeviceUiDisplaySanitizer::isBracketOptionList($text)
@@ -1303,6 +1702,1231 @@ class DeviceUiSchemaNormalizer
         }
         $raw = strtoupper(preg_replace('/[\s:_-]+/', '', preg_replace('/^0x/i', '', $text)));
         return $raw !== '' && strlen($raw) >= 2 && (bool) preg_match('/^[0-9A-F]+$/', $raw) && (bool) preg_match('/^0+$/', $raw);
+    }
+
+    /**
+     * True when this row is one field inside a multi-control group.
+     * Those rows must not inherit the group's first Data value.
+     */
+    private static function controlIsMultiFieldRow(array $control): bool
+    {
+        $group = trim((string) ($control['groupParameter'] ?? ''));
+        if ($group === '') {
+            return false;
+        }
+        $label = trim((string) ($control['label'] ?? ''));
+        $name = trim((string) ($control['parameterName'] ?? $control['parameter'] ?? ''));
+        if ($label !== '' && strcasecmp($label, $name) !== 0 && strcasecmp($label, $group) !== 0) {
+            return true;
+        }
+        $index = $control['protocolMeta']['field_index'] ?? ($control['apiComponentIndex'] ?? null);
+
+        return $index !== null && $index !== '' && (int) ($control['uiCount'] ?? 0) !== 1;
+    }
+
+    /**
+     * The frame slot that belongs to this control, not the first Data slot
+     * of the shared parent command.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function ownFrameField(array $control): ?array
+    {
+        $frame = isset($control['deviceFrame']) && is_array($control['deviceFrame']) ? $control['deviceFrame'] : null;
+        if ($frame === null) {
+            return null;
+        }
+        $meta = isset($control['protocolMeta']) && is_array($control['protocolMeta']) ? $control['protocolMeta'] : [];
+        $source = strtolower(trim((string) ($meta['ui_type_source'] ?? 'command')));
+        $bucket = $source === 'response' ? 'response' : ($source === 'error' ? 'error' : 'commands');
+        $fields = isset($frame[$bucket]) && is_array($frame[$bucket]) ? $frame[$bucket] : [];
+        if ($fields === []) {
+            return null;
+        }
+        $generic = ['', 'data', 'trigger', 'command', 'response', 'error', 'field', 'none'];
+        $want = strtolower(trim((string) ($meta['field_description'] ?? '')));
+        if ($want === '' || in_array($want, $generic, true)) {
+            $want = strtolower(trim((string) ($control['label'] ?? '')));
+        }
+        $descOf = static function (array $field): string {
+            return strtolower(trim((string) (
+                $field['Field_description']
+                ?? $field['field_description']
+                ?? $field['default_name']
+                ?? ''
+            )));
+        };
+        $index = isset($meta['field_index']) ? (int) $meta['field_index'] : -1;
+        if ($index >= 0 && isset($fields[$index]) && is_array($fields[$index])) {
+            $desc = $descOf($fields[$index]);
+            if ($want === '' || in_array($want, $generic, true) || $desc === $want || in_array($desc, $generic, true)) {
+                return $fields[$index];
+            }
+        }
+        if ($want !== '' && !in_array($want, $generic, true)) {
+            foreach ($fields as $field) {
+                if (is_array($field) && $descOf($field) === $want) {
+                    return $field;
+                }
+            }
+        }
+
+        return ($index >= 0 && isset($fields[$index]) && is_array($fields[$index])) ? $fields[$index] : null;
+    }
+
+    /**
+     * Option list stored on this field (asperui / asperui_values), not the parent row's list.
+     *
+     * @return array<int, array{label:string,value:mixed}>
+     */
+    private static function optionsFromOwnFrameField(array $control): array
+    {
+        $field = self::ownFrameField($control);
+        if ($field === null) {
+            return [];
+        }
+        $labels = $field['asperui'] ?? ($field['items'] ?? null);
+        if (!is_array($labels) || count($labels) < 2) {
+            return [];
+        }
+        $values = $field['asperui_values'] ?? ($field['item_values'] ?? []);
+        if (!is_array($values)) {
+            $values = [];
+        }
+        $options = [];
+        foreach (array_values($labels) as $index => $label) {
+            if ($label === null || trim((string) $label) === '' || self::valueNeedsLiveLoading($label)) {
+                continue;
+            }
+            $value = (isset($values[$index]) && trim((string) $values[$index]) !== '') ? $values[$index] : $label;
+            $options[] = ['label' => (string) $label, 'value' => $value];
+        }
+
+        return count($options) >= 2 ? $options : [];
+    }
+
+    private static function hexBody($value): string
+    {
+        $text = trim((string) $value);
+        if ($text === '') {
+            return '';
+        }
+        $raw = strtoupper((string) preg_replace('/^0x/i', '', $text));
+        $raw = (string) preg_replace('/[\s:_-]+/', '', $raw);
+        if ($raw === '' || !preg_match('/^[0-9A-F]+$/', $raw)) {
+            return '';
+        }
+
+        return $raw;
+    }
+
+    /**
+     * UI text/number from this field only. Packed command words and another
+     * row's value are rejected.
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    private static function displayFromOwnFrameField(array $control)
+    {
+        $field = self::ownFrameField($control);
+        if ($field === null) {
+            return null;
+        }
+        $candidates = [];
+        if (array_key_exists('asperui_value', $field) && $field['asperui_value'] !== null && $field['asperui_value'] !== '') {
+            $candidates[] = $field['asperui_value'];
+        }
+        if (array_key_exists('value', $field) && $field['value'] !== null && $field['value'] !== '') {
+            $candidates[] = $field['value'];
+        }
+        foreach ($candidates as $candidate) {
+            if (self::valueNeedsLiveLoading($candidate)) {
+                continue;
+            }
+            $hex = self::hexBody($candidate);
+            // 2713715210-style packed words are not slider/dropdown readings.
+            if ($hex !== '' && strlen($hex) >= 6) {
+                continue;
+            }
+            return $candidate;
+        }
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($control['componentType'] ?? $control['catalogComponentType'] ?? '')));
+        $catalog = strtolower(str_replace(['_', '-'], '', (string) ($control['catalogComponentType'] ?? '')));
+        $numeric = strpos($type, 'slider') !== false
+            || strpos($type, 'gauge') !== false
+            || $catalog === 'autotriggertimer'
+            || ($control['valueType'] ?? '') === 'number';
+        if ($numeric) {
+            foreach ($candidates as $candidate) {
+                $hex = self::hexBody($candidate);
+                // Terminator byte (0A) leaked onto a timer/slider is not a reading.
+                if ($hex === '0A') {
+                    return 0;
+                }
+                if ($hex !== '' && preg_match('/^0+$/', $hex)) {
+                    return 0;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param mixed $display
+     * @return mixed
+     */
+    private static function coerceControlDisplay(array $control, $display)
+    {
+        if ($display === null || $display === '') {
+            return null;
+        }
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($control['componentType'] ?? '')));
+        $catalog = strtolower(str_replace(['_', '-'], '', (string) ($control['catalogComponentType'] ?? '')));
+        $isChoice = strpos($type, 'dropdown') !== false || strpos($type, 'segment') !== false || strpos($catalog, 'dropdown') !== false;
+        $isSlider = $type === 'slider' || strpos($catalog, 'slider') !== false || $catalog === 'autotriggertimer' || ($control['valueType'] ?? '') === 'number';
+
+        if ($isChoice) {
+            $options = [];
+            if (isset($control['options']) && is_array($control['options'])) {
+                $options = $control['options'];
+            } elseif (isset($control['component']['props']['options']) && is_array($control['component']['props']['options'])) {
+                $options = $control['component']['props']['options'];
+            }
+            if ($options === []) {
+                return $display;
+            }
+            $text = trim((string) $display);
+            foreach ($options as $option) {
+                if (is_array($option)) {
+                    $label = trim((string) ($option['label'] ?? ''));
+                    $value = trim((string) ($option['value'] ?? ''));
+                    if ($text !== '' && (strcasecmp($text, $label) === 0 || strcasecmp($text, $value) === 0)) {
+                        return $value !== '' ? $option['value'] : $option['label'];
+                    }
+                } elseif (strcasecmp($text, trim((string) $option)) === 0) {
+                    return $option;
+                }
+            }
+
+            // The field's own text is still this row's value when the option
+            // list was copied from a sibling (every dropdown showed "10Amps").
+            return $display;
+        }
+
+        if ($isSlider) {
+            $hex = self::hexBody($display);
+            if ($hex !== '' && strlen($hex) >= 6 && !preg_match('/^0+$/', $hex)) {
+                return null;
+            }
+            // Schema sometimes seeds Auto Trigger timer with terminator 0A.
+            if ($hex === '0A') {
+                return 0;
+            }
+            if (is_int($display) || is_float($display)) {
+                $number = (float) $display;
+            } elseif ($hex !== '' && preg_match('/^0+$/', $hex)) {
+                $number = 0.0;
+            } else {
+                $parsed = preg_replace('/[^\d.-]/', '', (string) $display);
+                if ($parsed === '' || $parsed === '-' || $parsed === '.' || !is_numeric($parsed)) {
+                    return null;
+                }
+                $number = (float) $parsed;
+            }
+            $min = null;
+            $max = null;
+            if (isset($control['constraints']['minimum']) && is_numeric($control['constraints']['minimum'])) {
+                $min = (float) $control['constraints']['minimum'];
+            } elseif (isset($control['component']['props']['min']) && is_numeric($control['component']['props']['min'])) {
+                $min = (float) $control['component']['props']['min'];
+            }
+            if (isset($control['constraints']['maximum']) && is_numeric($control['constraints']['maximum'])) {
+                $max = (float) $control['constraints']['maximum'];
+            } elseif (isset($control['component']['props']['max']) && is_numeric($control['component']['props']['max'])) {
+                $max = (float) $control['component']['props']['max'];
+            }
+            if ($min !== null && $number < $min) {
+                $number = $min;
+            }
+            if ($max !== null && $max > ($min ?? $number) && $number > $max) {
+                $number = $max;
+            }
+            $step = isset($control['constraints']['step']) && is_numeric($control['constraints']['step'])
+                ? (float) $control['constraints']['step']
+                : 0.0;
+            if ($step > 0) {
+                $origin = $min ?? 0.0;
+                $number = $origin + round(($number - $origin) / $step) * $step;
+            }
+
+            return abs($number - round($number)) < 0.000001 ? (int) round($number) : $number;
+        }
+
+        $hex = self::hexBody($display);
+        if ($hex !== '' && strlen($hex) >= 6) {
+            return null;
+        }
+
+        return $display;
+    }
+
+    /**
+     * Drop a selected value that belongs to a sibling row (every dropdown showed "10Amps").
+     */
+    private static function clearForeignChoiceValue(array &$control): bool
+    {
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($control['componentType'] ?? '')));
+        $catalog = strtolower(str_replace(['_', '-'], '', (string) ($control['catalogComponentType'] ?? '')));
+        $isChoice = strpos($type, 'dropdown') !== false || strpos($type, 'segment') !== false || strpos($catalog, 'dropdown') !== false;
+        if (!$isChoice) {
+            return false;
+        }
+        $options = isset($control['options']) && is_array($control['options']) ? $control['options'] : [];
+        if (count($options) < 2) {
+            return false;
+        }
+        $current = trim((string) ($control['value'] ?? ($control['initialValue'] ?? '')));
+        if ($current === '') {
+            return false;
+        }
+        foreach ($options as $option) {
+            if (is_array($option)) {
+                if (strcasecmp($current, trim((string) ($option['label'] ?? ''))) === 0
+                    || strcasecmp($current, trim((string) ($option['value'] ?? ''))) === 0) {
+                    return false;
+                }
+            } elseif (strcasecmp($current, trim((string) $option)) === 0) {
+                return false;
+            }
+        }
+        $control['value'] = '';
+        $control['initialValue'] = '';
+        $control['valueLoading'] = false;
+        if (isset($control['component']) && is_array($control['component'])) {
+            $control['component']['initialValue'] = '';
+            $control['component']['displayValue'] = '';
+            $control['component']['valueLoading'] = false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Update a parameter value that is already in the schema. Does not add keys.
+     *
+     * @param mixed $value
+     */
+    private static function writeExistingParameterValue(array &$schema, $key, $value, $create = false): void
+    {
+        $key = trim((string) $key);
+        if ($key === '') {
+            return;
+        }
+        $paths = [
+            ['state', 'parameters'],
+            ['state', 'device', 'parameters'],
+            ['deviceState', 'parameters'],
+            ['extensions', 'serverDrivenUi', 'state', 'parameters'],
+        ];
+        foreach ($paths as $path) {
+            $node = &$schema;
+            $ok = true;
+            foreach ($path as $segment) {
+                if (!isset($node[$segment]) || !is_array($node[$segment])) {
+                    $ok = false;
+                    break;
+                }
+                $node = &$node[$segment];
+            }
+            if (!$ok) {
+                unset($node);
+                continue;
+            }
+            $typed = $path === ['state', 'parameters']
+                || $path === ['extensions', 'serverDrivenUi', 'state', 'parameters'];
+            if (!array_key_exists($key, $node)) {
+                if ($create && $typed && $value !== null) {
+                    $node[$key] = ['value' => $value];
+                }
+                unset($node);
+                continue;
+            }
+            if (is_array($node[$key]) && (array_key_exists('value', $node[$key]) || isset($node[$key]['meta']))) {
+                $node[$key]['value'] = $value;
+            } elseif (!is_array($node[$key])) {
+                $node[$key] = $value;
+            }
+            unset($node);
+        }
+    }
+
+    /**
+     * Keep state.parameters meta on the same control as parameterKey.
+     * Label, icon, component type and action id were left behind on a sibling row.
+     */
+    private static function realignParameterMeta(array &$schema, array $control): void
+    {
+        $key = trim((string) ($control['parameterKey'] ?? ''));
+        if ($key === '') {
+            return;
+        }
+        $controlId = trim((string) ($control['id'] ?? ''));
+        $wantedAction = trim((string) ($control['action'] ?? ''));
+        if ($wantedAction === '' && $controlId !== '') {
+            $wantedAction = 'update_' . trim((string) preg_replace('/[^a-zA-Z0-9]+/', '_', $controlId), '_');
+        }
+        $knownActions = [];
+        if (isset($schema['actions']) && is_array($schema['actions'])) {
+            $knownActions = array_fill_keys(array_keys($schema['actions']), true);
+        }
+        if (isset($schema['extensions']['serverDrivenUi']['actions']) && is_array($schema['extensions']['serverDrivenUi']['actions'])) {
+            foreach (array_keys($schema['extensions']['serverDrivenUi']['actions']) as $actionKey) {
+                $knownActions[$actionKey] = true;
+            }
+        }
+        $paths = [
+            ['state', 'parameters'],
+            ['extensions', 'serverDrivenUi', 'state', 'parameters'],
+        ];
+        foreach ($paths as $path) {
+            $node = &$schema;
+            $ok = true;
+            foreach ($path as $segment) {
+                if (!isset($node[$segment]) || !is_array($node[$segment])) {
+                    $ok = false;
+                    break;
+                }
+                $node = &$node[$segment];
+            }
+            if (!$ok || !isset($node[$key]) || !is_array($node[$key])) {
+                unset($node);
+                continue;
+            }
+            if (!isset($node[$key]['meta']) || !is_array($node[$key]['meta'])) {
+                $node[$key]['meta'] = [];
+            }
+            $meta = &$node[$key]['meta'];
+            $meta['parameterKey'] = $key;
+            $meta['controlId'] = $controlId !== '' ? $controlId : ($meta['controlId'] ?? $key);
+            $meta['parameterName'] = $control['parameterName'] ?? ($control['parameter'] ?? ($meta['parameterName'] ?? ''));
+            $meta['label'] = $control['label'] ?? ($meta['label'] ?? '');
+            $meta['componentType'] = $control['componentType'] ?? ($meta['componentType'] ?? '');
+            if (!empty($control['icon'])) {
+                $meta['icon'] = $control['icon'];
+            }
+            $currentAction = trim((string) ($meta['actionId'] ?? ''));
+            $actionMatchesControl = $controlId !== '' && $currentAction !== '' && stripos($currentAction, preg_replace('/[^a-zA-Z0-9]+/', '_', $controlId)) !== false;
+            if ($wantedAction !== '' && isset($knownActions[$wantedAction]) && !$actionMatchesControl) {
+                $meta['actionId'] = $wantedAction;
+            } elseif ($currentAction === '' && $wantedAction !== '' && isset($knownActions[$wantedAction])) {
+                $meta['actionId'] = $wantedAction;
+            }
+            unset($meta);
+            unset($node);
+        }
+    }
+
+    private static function writeSliderValueOnTree(&$node, $value, $depth = 0): void
+    {
+        if (!is_array($node) || $depth > 40) {
+            return;
+        }
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($node['type'] ?? '')));
+        if ($type === 'slider' || $type === 'schemaslider') {
+            foreach (['props', 'properties'] as $bagKey) {
+                if (!isset($node[$bagKey]) || !is_array($node[$bagKey])) {
+                    continue;
+                }
+                if (isset($node[$bagKey]['props']) && is_array($node[$bagKey]['props'])) {
+                    $node[$bagKey]['props']['value'] = $value;
+                    if (!isset($node[$bagKey]['props']['step']) || (float) $node[$bagKey]['props']['step'] <= 0) {
+                        $node[$bagKey]['props']['step'] = 1;
+                    }
+                }
+                if ($bagKey === 'props') {
+                    $node[$bagKey]['value'] = $value;
+                    if (!isset($node[$bagKey]['step']) || (float) $node[$bagKey]['step'] <= 0) {
+                        $node[$bagKey]['step'] = 1;
+                    }
+                }
+            }
+        }
+        foreach ($node as $childKey => &$child) {
+            if (is_array($child) && !self::schemaWalkSkipKey($childKey)) {
+                self::writeSliderValueOnTree($child, $value, $depth + 1);
+            }
+        }
+        unset($child);
+    }
+
+    /**
+     * Parent command widgets (TIMER slider, clock, check-circle) were cloned onto
+     * every child row. Put each row back on its own control.
+     */
+    private static function repairCopiedControlPresentation(array $schema): array
+    {
+        if (!isset($schema['controls']) || !is_array($schema['controls'])) {
+            return self::publishGroupCountTemplate($schema);
+        }
+        foreach ($schema['controls'] as $index => $control) {
+            if (!is_array($control)) {
+                continue;
+            }
+            $type = strtolower(str_replace(['_', '-'], '', (string) ($control['componentType'] ?? '')));
+            $catalog = strtolower(str_replace(['_', '-'], '', (string) ($control['catalogComponentType'] ?? '')));
+            $isTimer = $catalog === 'autotriggertimer' || strpos($catalog, 'timer') !== false;
+            $isSlider = $isTimer || $type === 'slider' || strpos($catalog, 'slider') !== false;
+            if (!$isTimer) {
+                self::stripInheritedTimer($control);
+            }
+            if (!$isSlider && !empty($control['component']['widgetTree']) && is_array($control['component']['widgetTree'])) {
+                self::retargetCopiedSliderTree($control);
+            }
+            $icon = strtolower(trim((string) ($control['icon'] ?? '')));
+            $suggested = self::defaultIconForControl($control);
+            $stamped = ($icon === 'clock' && !$isTimer)
+                || ($icon === 'check-circle' && strpos($type, 'button') === false)
+                || (($icon === 'zap' || $icon === 'edit') && ($type === 'textfield' || $type === 'entertext'));
+            if ($stamped && $suggested !== '' && strcasecmp($suggested, $icon) !== 0) {
+                $control['icon'] = $suggested;
+                if (isset($control['component']['props']) && is_array($control['component']['props'])) {
+                    $control['component']['props']['icon'] = $suggested;
+                    if (isset($control['component']['props']['metaIcon'])) {
+                        $control['component']['props']['metaIcon'] = $suggested;
+                    }
+                }
+                if (!empty($control['component']['widgetTree']) && is_array($control['component']['widgetTree'])) {
+                    self::replaceIconOnTree($control['component']['widgetTree'], $icon, $suggested);
+                }
+            }
+            if ($type === 'elevatedbutton' || $catalog === 'trigger') {
+                self::publishCommandCaption($control);
+            }
+            if (self::controlIsHueSlider($control)) {
+                self::publishHueSliderPaint($control);
+            }
+            self::realignParameterMeta($schema, $control);
+            $schema['controls'][$index] = $control;
+        }
+
+        return self::publishGroupCountTemplate($schema);
+    }
+
+    private static function stripInheritedTimer(array &$control): void
+    {
+        $bags = [];
+        if (isset($control['component']['props']) && is_array($control['component']['props'])) {
+            $bags[] = &$control['component']['props'];
+        }
+        if (isset($control['props']) && is_array($control['props'])) {
+            $bags[] = &$control['props'];
+        }
+        foreach ($bags as &$bag) {
+            $variant = strtolower(trim((string) ($bag['variant'] ?? '')));
+            $kicker = strtoupper(trim((string) ($bag['kicker'] ?? '')));
+            if ($variant === 'timer' || $kicker === 'TIMER') {
+                unset($bag['variant'], $bag['kicker'], $bag['valueSuffix']);
+            }
+        }
+        unset($bag);
+        if (!empty($control['component']['widgetTree']) && is_array($control['component']['widgetTree'])) {
+            self::stripTimerOnTree($control['component']['widgetTree']);
+        }
+    }
+
+    private static function stripTimerOnTree(&$node, $depth = 0): void
+    {
+        if (!is_array($node) || $depth > 40) {
+            return;
+        }
+        foreach (['props', 'properties'] as $bagKey) {
+            if (!isset($node[$bagKey]) || !is_array($node[$bagKey])) {
+                continue;
+            }
+            $variant = strtolower(trim((string) ($node[$bagKey]['variant'] ?? '')));
+            $kicker = strtoupper(trim((string) ($node[$bagKey]['kicker'] ?? '')));
+            if ($variant === 'timer' || $kicker === 'TIMER') {
+                unset($node[$bagKey]['variant'], $node[$bagKey]['kicker'], $node[$bagKey]['valueSuffix']);
+            }
+            if (isset($node[$bagKey]['props']) && is_array($node[$bagKey]['props'])) {
+                $variant = strtolower(trim((string) ($node[$bagKey]['props']['variant'] ?? '')));
+                $kicker = strtoupper(trim((string) ($node[$bagKey]['props']['kicker'] ?? '')));
+                if ($variant === 'timer' || $kicker === 'TIMER') {
+                    unset(
+                        $node[$bagKey]['props']['variant'],
+                        $node[$bagKey]['props']['kicker'],
+                        $node[$bagKey]['props']['valueSuffix']
+                    );
+                }
+            }
+        }
+        foreach ($node as $key => &$child) {
+            if (is_array($child) && !self::schemaWalkSkipKey($key)) {
+                self::stripTimerOnTree($child, $depth + 1);
+            }
+        }
+        unset($child);
+    }
+
+    private static function treeContainsSlider($node, $depth = 0): bool
+    {
+        if (!is_array($node) || $depth > 40) {
+            return false;
+        }
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($node['type'] ?? '')));
+        if ($type === 'slider' || $type === 'schemaslider') {
+            return true;
+        }
+        foreach ($node as $key => $child) {
+            if (is_array($child) && !self::schemaWalkSkipKey($key) && self::treeContainsSlider($child, $depth + 1)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Replace a slider/timer tree that was copied onto a switch, text, button, or dropdown.
+     * The ParameterCard shell and the existing binding stay.
+     */
+    private static function retargetCopiedSliderTree(array &$control): void
+    {
+        $tree = &$control['component']['widgetTree'];
+        if (!self::treeContainsSlider($tree)) {
+            unset($tree);
+            return;
+        }
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($control['componentType'] ?? '')));
+        $binding = (string) ($control['binding'] ?? '');
+        $accessory = 'Text';
+        $props = ['readOnly' => true, 'textTemplate' => '{value}', 'valueTemplate' => '{value}', 'useLiveBinding' => true];
+        if ($type === 'switch') {
+            $accessory = 'Switch';
+            $props = ['useLiveBinding' => true];
+        } elseif ($type === 'textfield' || $type === 'entertext') {
+            $accessory = 'TextField';
+            $props = ['useLiveBinding' => true, 'valueBinding' => $binding];
+        } elseif ($type === 'button') {
+            $accessory = 'PowerButton';
+            $props = ['useLiveBinding' => true];
+        } elseif ($type === 'elevatedbutton') {
+            $accessory = 'ElevatedButton';
+            $props = ['useLiveBinding' => true, 'label' => 'COMMAND'];
+        } elseif (strpos($type, 'dropdown') !== false || strpos($type, 'segment') !== false) {
+            $accessory = 'DropdownButton';
+            $props = [
+                'useLiveBinding' => true,
+                'options' => isset($control['options']) && is_array($control['options']) ? $control['options'] : [],
+            ];
+        }
+        $child = [
+            'type' => $accessory,
+            'properties' => [
+                'binding' => $binding,
+                'props' => $props,
+            ],
+        ];
+        $rootType = strtolower(str_replace(['_', '-'], '', (string) ($tree['type'] ?? '')));
+        if ($rootType === 'parametercard') {
+            $tree['children'] = [$child];
+        } elseif ($rootType === 'slider' || $rootType === 'schemaslider') {
+            $tree = $child;
+        } else {
+            self::replaceSliderNode($tree, $child);
+        }
+        unset($tree);
+    }
+
+    private static function replaceSliderNode(&$node, array $replacement, $depth = 0): void
+    {
+        if (!is_array($node) || $depth > 40) {
+            return;
+        }
+        foreach ($node as $key => &$child) {
+            if (!is_array($child) || self::schemaWalkSkipKey($key)) {
+                continue;
+            }
+            $type = strtolower(str_replace(['_', '-'], '', (string) ($child['type'] ?? '')));
+            if ($type === 'slider' || $type === 'schemaslider') {
+                $child = $replacement;
+                continue;
+            }
+            self::replaceSliderNode($child, $replacement, $depth + 1);
+        }
+        unset($child);
+    }
+
+    /**
+     * Icon slots are sometimes objects. Only string tokens are renamed.
+     *
+     * @param mixed $value
+     */
+    private static function iconTokenMatches($value, $from)
+    {
+        return is_string($value) && $value !== '' && strcasecmp($value, (string) $from) === 0;
+    }
+
+    private static function replaceIconOnTree(&$node, $from, $to, $depth = 0): void
+    {
+        if (!is_array($node) || $depth > 40) {
+            return;
+        }
+        foreach (['icon', 'metaIcon'] as $key) {
+            if (self::iconTokenMatches($node[$key] ?? null, $from)) {
+                $node[$key] = $to;
+            }
+        }
+        foreach (['props', 'properties'] as $bagKey) {
+            if (!isset($node[$bagKey]) || !is_array($node[$bagKey])) {
+                continue;
+            }
+            foreach (['icon', 'metaIcon'] as $key) {
+                if (self::iconTokenMatches($node[$bagKey][$key] ?? null, $from)) {
+                    $node[$bagKey][$key] = $to;
+                }
+            }
+        }
+        foreach ($node as $key => &$child) {
+            if (is_array($child) && !self::schemaWalkSkipKey($key)) {
+                self::replaceIconOnTree($child, $from, $to, $depth + 1);
+            }
+        }
+        unset($child);
+    }
+
+    /**
+     * The count chip template was "{label}", so the app fell back to "Controls".
+     */
+    private static function publishGroupCountTemplate(array $schema): array
+    {
+        $paths = [
+            ['designSystem', 'componentStyles', 'parameterCard', 'parts', 'metaChip'],
+            ['extensions', 'universalUi', 'designSystem', 'componentStyles', 'parameterCard', 'parts', 'metaChip'],
+            ['extensions', 'serverDrivenUi', 'designSystem', 'componentStyles', 'parameterCard', 'parts', 'metaChip'],
+        ];
+        foreach ($paths as $path) {
+            $cursor = &$schema;
+            $ok = true;
+            foreach ($path as $segment) {
+                if (!isset($cursor[$segment]) || !is_array($cursor[$segment])) {
+                    $ok = false;
+                    break;
+                }
+                $cursor = &$cursor[$segment];
+            }
+            if (!$ok) {
+                unset($cursor);
+                continue;
+            }
+            $current = trim((string) ($cursor['textTemplate'] ?? ''));
+            if ($current === '' || $current === '{label}') {
+                $cursor['textTemplate'] = '{count} UI';
+            }
+            unset($cursor);
+        }
+
+        return $schema;
+    }
+
+    /**
+     * The web button caption is COMMAND. "Command Get status" is the generated
+     * parameter caption, not a custom label.
+     */
+    private static function isGeneratedCommandCaption($text, array $control): bool
+    {
+        $text = trim((string) $text);
+        if ($text === '' || strcasecmp($text, 'COMMAND') === 0) {
+            return $text === '';
+        }
+        $names = [
+            trim((string) ($control['parameterName'] ?? '')),
+            trim((string) ($control['parameter'] ?? '')),
+            trim((string) ($control['groupParameter'] ?? '')),
+        ];
+        foreach ($names as $name) {
+            if ($name === '') {
+                continue;
+            }
+            if (strcasecmp($text, $name) === 0 || strcasecmp($text, 'Command ' . $name) === 0) {
+                return true;
+            }
+        }
+
+        return (bool) preg_match('/^command\b/i', $text);
+    }
+
+    private static function publishCommandCaption(array &$control): void
+    {
+        $apply = static function (&$bag) use ($control) {
+            if (!is_array($bag)) {
+                return;
+            }
+            foreach (['label', 'text'] as $key) {
+                if (!array_key_exists($key, $bag)) {
+                    continue;
+                }
+                if (self::isGeneratedCommandCaption($bag[$key], $control)) {
+                    $bag[$key] = 'COMMAND';
+                }
+            }
+        };
+        if (self::isGeneratedCommandCaption($control['label'] ?? '', $control)) {
+            $control['label'] = 'COMMAND';
+        }
+        if (isset($control['component']['props'])) {
+            $apply($control['component']['props']);
+        }
+        if (isset($control['rightAccessory'])) {
+            $apply($control['rightAccessory']);
+            if (!isset($control['rightAccessory']['label']) && !isset($control['rightAccessory']['text'])) {
+                $control['rightAccessory']['label'] = 'COMMAND';
+            }
+        }
+        if (!empty($control['component']['widgetTree']) && is_array($control['component']['widgetTree'])) {
+            self::writeCommandCaptionOnTree($control['component']['widgetTree'], $control);
+        }
+    }
+
+    private static function writeCommandCaptionOnTree(&$node, array $control, $depth = 0): void
+    {
+        if (!is_array($node) || $depth > 40) {
+            return;
+        }
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($node['type'] ?? '')));
+        if ($type === 'elevatedbutton' || $type === 'button') {
+            foreach (['props', 'properties'] as $bagKey) {
+                if (!isset($node[$bagKey]) || !is_array($node[$bagKey])) {
+                    continue;
+                }
+                foreach (['label', 'text'] as $key) {
+                    if (isset($node[$bagKey][$key]) && self::isGeneratedCommandCaption($node[$bagKey][$key], $control)) {
+                        $node[$bagKey][$key] = 'COMMAND';
+                    }
+                }
+                if (isset($node[$bagKey]['props']) && is_array($node[$bagKey]['props'])) {
+                    foreach (['label', 'text'] as $key) {
+                        if (isset($node[$bagKey]['props'][$key]) && self::isGeneratedCommandCaption($node[$bagKey]['props'][$key], $control)) {
+                            $node[$bagKey]['props'][$key] = 'COMMAND';
+                        }
+                    }
+                }
+            }
+        }
+        foreach ($node as $key => &$child) {
+            if (is_array($child) && !self::schemaWalkSkipKey($key)) {
+                self::writeCommandCaptionOnTree($child, $control, $depth + 1);
+            }
+        }
+        unset($child);
+    }
+
+    private static function controlIsHueSlider(array $control): bool
+    {
+        if (!self::controlIsSlider($control)) {
+            return false;
+        }
+        $catalog = strtolower((string) ($control['catalogComponentType'] ?? ''));
+        $uiType = strtolower(trim((string) ($control['protocolMeta']['ui_type'] ?? '')));
+        if (strpos($catalog, 'hue') !== false) {
+            return true;
+        }
+
+        return strpos($uiType, 'hue') !== false && strpos($uiType, 'slider') !== false;
+    }
+
+    /**
+     * Rainbow stops the web draws for a hue slider. Plain sliders are left alone.
+     */
+    private static function publishHueSliderPaint(array &$control): void
+    {
+        $stops = [
+            ['color' => '#EF4444', 'stop' => 0],
+            ['color' => '#F97316', 'stop' => 0.14],
+            ['color' => '#EAB308', 'stop' => 0.28],
+            ['color' => '#22C55E', 'stop' => 0.42],
+            ['color' => '#06B6D4', 'stop' => 0.57],
+            ['color' => '#3B82F6', 'stop' => 0.71],
+            ['color' => '#A855F7', 'stop' => 0.85],
+            ['color' => '#EF4444', 'stop' => 1],
+        ];
+        $paint = [
+            'trackGradient' => 'linear-gradient(90deg,#EF4444 0%,#F97316 14%,#EAB308 28%,#22C55E 42%,#06B6D4 57%,#3B82F6 71%,#A855F7 85%,#EF4444 100%)',
+            'colorStops' => $stops,
+            'activeTrackColor' => '#22C55E',
+            'inactiveTrackColor' => '#94A3B8',
+            'thumbColor' => '#22C55E',
+        ];
+        if (!isset($control['component']) || !is_array($control['component'])) {
+            $control['component'] = [];
+        }
+        if (!isset($control['component']['props']) || !is_array($control['component']['props'])) {
+            $control['component']['props'] = [];
+        }
+        foreach ($paint as $key => $value) {
+            $control['component']['props'][$key] = $value;
+        }
+        if (isset($control['rightAccessory']) && is_array($control['rightAccessory'])) {
+            foreach ($paint as $key => $value) {
+                $control['rightAccessory'][$key] = $value;
+            }
+        }
+        if (!empty($control['component']['widgetTree']) && is_array($control['component']['widgetTree'])) {
+            self::writeHuePaintOnTree($control['component']['widgetTree'], $paint);
+        }
+    }
+
+    private static function writeHuePaintOnTree(&$node, array $paint, $depth = 0): void
+    {
+        if (!is_array($node) || $depth > 40) {
+            return;
+        }
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($node['type'] ?? '')));
+        if ($type === 'slider' || $type === 'schemaslider') {
+            foreach (['props', 'properties'] as $bagKey) {
+                if (!isset($node[$bagKey]) || !is_array($node[$bagKey])) {
+                    continue;
+                }
+                if (isset($node[$bagKey]['props']) && is_array($node[$bagKey]['props'])) {
+                    foreach ($paint as $key => $value) {
+                        $node[$bagKey]['props'][$key] = $value;
+                    }
+                }
+                if ($bagKey === 'props') {
+                    foreach ($paint as $key => $value) {
+                        $node[$bagKey][$key] = $value;
+                    }
+                }
+            }
+        }
+        foreach ($node as $key => &$child) {
+            if (is_array($child) && !self::schemaWalkSkipKey($key)) {
+                self::writeHuePaintOnTree($child, $paint, $depth + 1);
+            }
+        }
+        unset($child);
+    }
+
+    /**
+     * A stored reading that is the whole command word (ends in terminator 0A).
+     * Returns the data byte, or null when this number is not that control's frame.
+     *
+     * @param mixed $value
+     * @return int|null
+     */
+    private static function unwrapFramedReading($value, array $control): ?int
+    {
+        if ($value === null || $value === '' || is_bool($value)) {
+            return null;
+        }
+        if (is_numeric($value)) {
+            $number = (float) $value;
+            if ($number < 1048576) {
+                return null;
+            }
+            $hex = strtoupper(dechex((int) $number));
+        } else {
+            $hex = self::hexBody($value);
+        }
+        if ($hex === '') {
+            return null;
+        }
+        if ((strlen($hex) % 2) === 1) {
+            $hex = '0' . $hex;
+        }
+        if (strlen($hex) < 8 || substr($hex, -2) !== '0A') {
+            return null;
+        }
+        $commandId = self::frameIdentityHex($control, 'commandid');
+        if ($commandId === '' || strpos($hex, $commandId) !== 0) {
+            return null;
+        }
+        $rest = substr($hex, strlen($commandId));
+        $functionCode = self::frameIdentityHex($control, 'functioncode');
+        if ($functionCode !== '') {
+            if (strpos($rest, $functionCode) !== 0) {
+                return null;
+            }
+            $rest = substr($rest, strlen($functionCode));
+        }
+        if (substr($rest, -2) === '0A') {
+            $rest = substr($rest, 0, -2);
+        }
+        if ($functionCode === '' && strlen($rest) > 2) {
+            $rest = substr($rest, -2);
+        }
+        if ($rest === '' || strlen($rest) > 4) {
+            return null;
+        }
+
+        return hexdec($rest);
+    }
+
+    private static function frameIdentityHex(array $control, $role): string
+    {
+        $meta = isset($control['protocolMeta']) && is_array($control['protocolMeta']) ? $control['protocolMeta'] : [];
+        $metaKey = $role === 'functioncode' ? 'function_code' : 'command_id';
+        $direct = self::hexBody($meta[$metaKey] ?? '');
+        if ($direct !== '') {
+            return $direct;
+        }
+        $frame = isset($control['deviceFrame']) && is_array($control['deviceFrame']) ? $control['deviceFrame'] : [];
+        $fields = isset($frame['commands']) && is_array($frame['commands']) ? $frame['commands'] : [];
+        foreach ($fields as $field) {
+            if (!is_array($field)) {
+                continue;
+            }
+            $name = strtolower(preg_replace('/[^a-z0-9]+/', '', (string) (
+                $field['Field_description']
+                ?? $field['field_description']
+                ?? $field['default_name']
+                ?? ''
+            )));
+            if ($name !== $role) {
+                continue;
+            }
+            $hex = self::hexBody($field['value'] ?? ($field['asperui_value'] ?? ''));
+            if ($hex !== '') {
+                return $hex;
+            }
+        }
+
+        return '';
+    }
+
+    private static function controlIsSlider(array $control): bool
+    {
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($control['componentType'] ?? '')));
+        $catalog = strtolower(str_replace(['_', '-'], '', (string) ($control['catalogComponentType'] ?? '')));
+
+        return $type === 'slider' || strpos($catalog, 'slider') !== false || $catalog === 'autotriggertimer';
+    }
+
+    /**
+     * 16777215 is 0xFFFFFF, the full 3-byte word, not a brightness or duration scale.
+     */
+    private static function isByteWidthCeiling($max): bool
+    {
+        if (!is_numeric($max)) {
+            return false;
+        }
+        $max = (int) round((float) $max);
+
+        return $max === 16777215 || $max === 4294967295;
+    }
+
+    /**
+     * A slider thumb pasted from a multi-byte command word (4420051 = 0x437353).
+     */
+    private static function isPackedSliderNumber($value): bool
+    {
+        if ($value === null || $value === '' || is_bool($value) || !is_numeric($value)) {
+            return false;
+        }
+        $number = (float) $value;
+        if ($number < 1048576) {
+            return false;
+        }
+        $hex = strtoupper(dechex((int) $number));
+
+        return strlen($hex) >= 6;
+    }
+
+    /**
+     * @return array{0:?float,1:?float}
+     */
+    private static function fieldSliderRange(array $control): array
+    {
+        $min = null;
+        $max = null;
+        $meta = isset($control['protocolMeta']) && is_array($control['protocolMeta']) ? $control['protocolMeta'] : [];
+        if (isset($meta['minimum']) && is_numeric($meta['minimum'])) {
+            $min = (float) $meta['minimum'];
+        }
+        if (isset($meta['maximum']) && is_numeric($meta['maximum']) && !self::isByteWidthCeiling($meta['maximum'])) {
+            $max = (float) $meta['maximum'];
+        }
+        $field = self::ownFrameField($control);
+        if (is_array($field)) {
+            $display = $field['display_value'] ?? ($field['displayValue'] ?? null);
+            if (is_array($display)) {
+                $fieldMin = $display['min'] ?? ($display['minimum'] ?? null);
+                $fieldMax = $display['max'] ?? ($display['maximum'] ?? null);
+                if (is_numeric($fieldMin)) {
+                    $min = (float) $fieldMin;
+                }
+                if (is_numeric($fieldMax) && !self::isByteWidthCeiling($fieldMax)) {
+                    $max = (float) $fieldMax;
+                }
+            }
+        }
+        if ($max !== null && $min !== null && $max <= $min) {
+            $max = null;
+        }
+
+        return [$min, $max];
+    }
+
+    /**
+     * Replace a packed slider word with the number that fits this field's range.
+     * A normal range such as 0–400 is left alone.
+     *
+     * @param mixed $display
+     * @return array{value:int|float,min:float,max:float}|null
+     */
+    private static function sliderReading(array $control, $display): ?array
+    {
+        $publishedMax = null;
+        if (isset($control['constraints']['maximum']) && is_numeric($control['constraints']['maximum'])) {
+            $publishedMax = (float) $control['constraints']['maximum'];
+        } elseif (isset($control['component']['props']['max']) && is_numeric($control['component']['props']['max'])) {
+            $publishedMax = (float) $control['component']['props']['max'];
+        }
+        $current = $control['value'] ?? ($control['initialValue'] ?? null);
+        $packed = self::isPackedSliderNumber($display) || self::isPackedSliderNumber($current) || self::isByteWidthCeiling($publishedMax);
+        if (!$packed) {
+            return null;
+        }
+
+        [$min, $max] = self::fieldSliderRange($control);
+        if ($min === null) {
+            $min = 0.0;
+        }
+        if ($max === null) {
+            $max = 255.0;
+        }
+
+        $field = self::ownFrameField($control);
+        $picked = null;
+        $consider = static function ($candidate) use ($min, $max, &$picked) {
+            if ($picked !== null || $candidate === null || $candidate === '' || is_bool($candidate)) {
+                return;
+            }
+            if (self::isPackedSliderNumber($candidate)) {
+                return;
+            }
+            if (!is_numeric($candidate)) {
+                return;
+            }
+            $number = (float) $candidate;
+            if ($number < $min || $number > $max) {
+                return;
+            }
+            $picked = $number;
+        };
+        if (is_array($field)) {
+            $consider($field['asperui_value'] ?? null);
+            $consider($field['default'] ?? null);
+        }
+        $consider($control['protocolMeta']['default'] ?? null);
+        $consider($display);
+        $consider($current);
+
+        if ($picked === null && is_array($field)) {
+            $startBit = $field['start_bit'] ?? ($field['startBit'] ?? null);
+            $endBit = $field['end_bit'] ?? ($field['endBit'] ?? null);
+            $wire = self::hexBody($field['value'] ?? '');
+            if ($wire !== '' && is_numeric($startBit) && is_numeric($endBit)) {
+                $from = max(0, (int) $startBit);
+                $to = max($from, (int) $endBit);
+                $width = min(32, $to - $from + 1);
+                if ($width > 0 && $width <= 16) {
+                    $word = hexdec($wire);
+                    $mask = (1 << $width) - 1;
+                    $extracted = ($word >> $from) & $mask;
+                    if ($extracted >= $min && $extracted <= $max) {
+                        $picked = (float) $extracted;
+                    }
+                }
+            }
+            if ($picked === null && $wire !== '') {
+                $fromFrame = self::unwrapFramedReading(hexdec($wire), $control);
+                if ($fromFrame !== null && $fromFrame >= $min && $fromFrame <= $max) {
+                    $picked = (float) $fromFrame;
+                }
+            }
+            if ($picked === null && $wire !== '' && strlen($wire) >= 6 && substr($wire, -2) !== '0A') {
+                $low = hexdec(substr($wire, -2));
+                if ($low >= $min && $low <= $max) {
+                    $picked = (float) $low;
+                }
+            }
+        }
+        if ($picked === null) {
+            $picked = $min;
+        }
+        if ($picked < $min) {
+            $picked = $min;
+        }
+        if ($picked > $max) {
+            $picked = $max;
+        }
+        $value = abs($picked - round($picked)) < 0.000001 ? (int) round($picked) : $picked;
+
+        return ['value' => $value, 'min' => $min, 'max' => $max];
+    }
+
+    /**
+     * @param int|float $min
+     * @param int|float $max
+     */
+    private static function applySliderRange(array &$control, $min, $max): void
+    {
+        if (!isset($control['constraints']) || !is_array($control['constraints'])) {
+            $control['constraints'] = [];
+        }
+        $control['constraints']['minimum'] = $min;
+        $control['constraints']['maximum'] = $max;
+        if (!isset($control['component']) || !is_array($control['component'])) {
+            $control['component'] = [];
+        }
+        if (!isset($control['component']['props']) || !is_array($control['component']['props'])) {
+            $control['component']['props'] = [];
+        }
+        $control['component']['props']['min'] = $min;
+        $control['component']['props']['max'] = $max;
+        if (isset($control['rightAccessory']) && is_array($control['rightAccessory'])) {
+            $control['rightAccessory']['min'] = $min;
+            $control['rightAccessory']['max'] = $max;
+        }
+        if (!empty($control['component']['widgetTree']) && is_array($control['component']['widgetTree'])) {
+            self::writeSliderRangeOnTree($control['component']['widgetTree'], $min, $max);
+        }
+    }
+
+    /**
+     * @param int|float $min
+     * @param int|float $max
+     */
+    private static function writeSliderRangeOnTree(&$node, $min, $max, $depth = 0): void
+    {
+        if (!is_array($node) || $depth > 40) {
+            return;
+        }
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($node['type'] ?? '')));
+        if ($type === 'slider' || $type === 'schemaslider') {
+            foreach (['props', 'properties'] as $bagKey) {
+                if (!isset($node[$bagKey]) || !is_array($node[$bagKey])) {
+                    continue;
+                }
+                if (isset($node[$bagKey]['props']) && is_array($node[$bagKey]['props'])) {
+                    $node[$bagKey]['props']['min'] = $min;
+                    $node[$bagKey]['props']['max'] = $max;
+                }
+                if ($bagKey === 'props') {
+                    $node[$bagKey]['min'] = $min;
+                    $node[$bagKey]['max'] = $max;
+                }
+            }
+        }
+        foreach ($node as $childKey => &$child) {
+            if (is_array($child) && !self::schemaWalkSkipKey($childKey)) {
+                self::writeSliderRangeOnTree($child, $min, $max, $depth + 1);
+            }
+        }
+        unset($child);
     }
 
     /**
@@ -1379,34 +3003,23 @@ class DeviceUiSchemaNormalizer
                 continue;
             }
 
-            $display = null;
-            if (isset($control['deviceFrame']) && is_array($control['deviceFrame'])) {
-                foreach (['commands', 'response', 'error'] as $bucket) {
-                    foreach ($control['deviceFrame'][$bucket] ?? [] as $field) {
-                        if (!is_array($field)) {
-                            continue;
-                        }
-                        $desc = strtolower(trim((string) (
-                            $field['Field_description']
-                            ?? $field['field_description']
-                            ?? $field['default_name']
-                            ?? ''
-                        )));
-                        if (!in_array($desc, ['data', 'trigger'], true)) {
-                            continue;
-                        }
-                        if (array_key_exists('asperui_value', $field)
-                            && $field['asperui_value'] !== null
-                            && $field['asperui_value'] !== ''
-                        ) {
-                            $display = $field['asperui_value'];
-                            break 2;
-                        }
-                    }
+            // Each row reads its own frame slot. The first Data/Trigger value in a
+            // shared group frame was being copied onto every sibling (Model Num,
+            // LED colour and every slider all showed "10Amps" / 10).
+            $ownOptions = self::optionsFromOwnFrameField($control);
+            if ($ownOptions !== []) {
+                $control['options'] = $ownOptions;
+                if (!isset($control['component']) || !is_array($control['component'])) {
+                    $control['component'] = [];
                 }
+                $control['component']['options'] = $ownOptions;
+                if (!isset($control['component']['props']) || !is_array($control['component']['props'])) {
+                    $control['component']['props'] = [];
+                }
+                $control['component']['props']['options'] = $ownOptions;
             }
-
-            if ($display === null || $display === '') {
+            $display = self::displayFromOwnFrameField($control);
+            if (($display === null || $display === '') && !self::controlIsMultiFieldRow($control)) {
                 $name = trim((string) ($control['parameterName'] ?? $control['parameter'] ?? $control['label'] ?? ''));
                 $key = class_exists(DeviceUiDisplaySanitizer::class, false)
                     ? DeviceUiDisplaySanitizer::frameNameKey($name)
@@ -1415,40 +3028,74 @@ class DeviceUiSchemaNormalizer
                     $display = $frameDisplayByKey[$key];
                 }
             }
+            $display = self::coerceControlDisplay($control, $display);
+            $framed = self::unwrapFramedReading($display, $control);
+            if ($framed === null) {
+                $framed = self::unwrapFramedReading($control['value'] ?? ($control['initialValue'] ?? null), $control);
+            }
+            if ($framed !== null) {
+                $display = $framed;
+            }
+            if (self::controlIsSlider($control)) {
+                $reading = self::sliderReading($control, $display);
+                if (is_array($reading)) {
+                    self::applySliderRange($control, $reading['min'], $reading['max']);
+                    $display = $reading['value'];
+                }
+            }
+
+            // When the frame slot has no UI seed, still scrub a leaked terminator
+            // (or other non-numeric hex) off timer/slider control.value.
+            if ($display === null || $display === '') {
+                $existing = $control['value'] ?? ($control['initialValue'] ?? null);
+                $scrubbed = self::coerceControlDisplay($control, $existing);
+                if ($scrubbed !== null && $scrubbed !== '') {
+                    $display = $scrubbed;
+                }
+            }
 
             if ($display === null || $display === '') {
+                if (self::clearForeignChoiceValue($control)) {
+                    $paramKey = trim((string) ($control['parameterKey'] ?? ''));
+                    self::writeExistingParameterValue($schema, $paramKey, $control['value'], true);
+                    self::realignParameterMeta($schema, $control);
+                    $schema['controls'][$index] = $control;
+                }
                 continue;
             }
-            // Don't overwrite a good non-hex control value with frame display.
-            $current = $control['value'] ?? ($control['initialValue'] ?? null);
-            $currentOk = $current !== null && $current !== ''
-                && !(is_string($current) && self::valueNeedsLiveLoading($current));
-            if ($currentOk && !self::valueNeedsLiveLoading($display) && !is_bool($display) && !is_int($display) && !is_float($display)) {
-                // keep existing human text
-            } else {
-                $control['value'] = $display;
-                $control['initialValue'] = $display;
-                if (isset($control['component']) && is_array($control['component'])) {
-                    $control['component']['initialValue'] = $display;
-                    $control['component']['displayValue'] = is_scalar($display) ? (string) $display : $display;
+            // Own-field API value wins over a value copied from a sibling row.
+            $control['value'] = $display;
+            $control['initialValue'] = $display;
+            $control['valueLoading'] = false;
+            $control['loadingText'] = null;
+            if (isset($control['component']) && is_array($control['component'])) {
+                $control['component']['initialValue'] = $display;
+                $control['component']['displayValue'] = is_scalar($display) ? (string) $display : $display;
+                $control['component']['valueLoading'] = false;
+                if (isset($control['component']['props']) && is_array($control['component']['props'])) {
+                    $control['component']['props']['valueLoading'] = false;
+                    $control['component']['props']['loading'] = false;
+                    if (is_int($display) || is_float($display)) {
+                        $control['component']['props']['value'] = $display;
+                        if (!isset($control['component']['props']['step']) || (float) $control['component']['props']['step'] <= 0) {
+                            $control['component']['props']['step'] = 1;
+                        }
+                    }
+                    unset($control['component']['props']['loadingText'], $control['component']['props']['placeholder']);
+                }
+            }
+            if (isset($control['rightAccessory']) && is_array($control['rightAccessory'])) {
+                $control['rightAccessory']['value'] = $display;
+                if (array_key_exists('current', $control['rightAccessory'])) {
+                    $control['rightAccessory']['current'] = $display;
                 }
             }
 
             $paramKey = trim((string) ($control['parameterKey'] ?? ''));
-            if ($paramKey !== '') {
-                if (!isset($schema['state']) || !is_array($schema['state'])) {
-                    $schema['state'] = [];
-                }
-                if (!isset($schema['state']['parameters']) || !is_array($schema['state']['parameters'])) {
-                    $schema['state']['parameters'] = [];
-                }
-                $existing = $schema['state']['parameters'][$paramKey] ?? null;
-                if (is_array($existing)) {
-                    $existing['value'] = $display;
-                    $schema['state']['parameters'][$paramKey] = $existing;
-                } else {
-                    $schema['state']['parameters'][$paramKey] = ['value' => $display];
-                }
+            self::writeExistingParameterValue($schema, $paramKey, $display, true);
+            self::realignParameterMeta($schema, $control);
+            if (!empty($control['component']['widgetTree']) && is_array($control['component']['widgetTree']) && (is_int($display) || is_float($display))) {
+                self::writeSliderValueOnTree($control['component']['widgetTree'], $display);
             }
 
             $schema['controls'][$index] = $control;
@@ -1529,18 +3176,32 @@ class DeviceUiSchemaNormalizer
             return $url !== '' ? $url : '';
         };
 
+        $rejectFileLogo = static function ($url) use ($cdnLight, $cdnDark) {
+            $url = trim((string) $url);
+            if ($url === '') {
+                return '';
+            }
+            // files/brand_logo is the small EF square; files/brand_logo_dark 404s.
+            // The header the web draws is the EFACTOR wordmark.
+            if (stripos($url, '/files/brand_logo') !== false || stripos($url, 'brand_logo_dark') !== false) {
+                return stripos($url, 'dark') !== false ? $cdnDark : $cdnLight;
+            }
+
+            return $url;
+        };
+
         if (isset($schema['assets']['brandLogo']) && is_array($schema['assets']['brandLogo'])) {
             $asset = $schema['assets']['brandLogo'];
-            $lightUrl = $pickExisting($asset['urlLight'] ?? $asset['previewUrlLight'] ?? $asset['url'] ?? '') ?: $cdnLight;
-            $darkUrl = $pickExisting($asset['urlDark'] ?? $asset['previewUrlDark'] ?? '') ?: $cdnDark;
+            $lightUrl = $rejectFileLogo($pickExisting($asset['urlLight'] ?? $asset['previewUrlLight'] ?? $asset['url'] ?? '')) ?: $cdnLight;
+            $darkUrl = $rejectFileLogo($pickExisting($asset['urlDark'] ?? $asset['previewUrlDark'] ?? '')) ?: $cdnDark;
             // Official Efactor CDN pair — never trust a swapped companion.
             if (stripos($lightUrl, 'efactor-logo') !== false || stripos($darkUrl, 'efactor-logo') !== false) {
                 $lightUrl = $cdnLight;
                 $darkUrl = $cdnDark;
             }
         } elseif (isset($schema['meta']['links']) && is_array($schema['meta']['links'])) {
-            $lightUrl = $pickExisting($schema['meta']['links']['brandLogoLight'] ?? '') ?: $cdnLight;
-            $darkUrl = $pickExisting($schema['meta']['links']['brandLogoDark'] ?? '') ?: $cdnDark;
+            $lightUrl = $rejectFileLogo($pickExisting($schema['meta']['links']['brandLogoLight'] ?? '')) ?: $cdnLight;
+            $darkUrl = $rejectFileLogo($pickExisting($schema['meta']['links']['brandLogoDark'] ?? '')) ?: $cdnDark;
             if (stripos($lightUrl, 'efactor-logo') !== false || stripos($darkUrl, 'efactor-logo') !== false) {
                 $lightUrl = $cdnLight;
                 $darkUrl = $cdnDark;
@@ -1618,6 +3279,26 @@ class DeviceUiSchemaNormalizer
             $node['logoUrlDark'] = $darkUrl;
             $node['imageUrlDark'] = $darkUrl;
             $node['themeAware'] = true;
+            // Flutter draws properties.src. The top-level src alone still left the EF file in place.
+            foreach (['properties', 'props'] as $bagKey) {
+                if (!isset($node[$bagKey]) || !is_array($node[$bagKey])) {
+                    continue;
+                }
+                foreach (['src', 'url', 'logoUrl', 'imageUrl'] as $key) {
+                    if (array_key_exists($key, $node[$bagKey]) || $key === 'src') {
+                        $node[$bagKey][$key] = $activeUrl;
+                    }
+                }
+                $node[$bagKey]['srcLight'] = $lightUrl;
+                $node[$bagKey]['srcDark'] = $darkUrl;
+                $node[$bagKey]['urlLight'] = $lightUrl;
+                $node[$bagKey]['urlDark'] = $darkUrl;
+                if (isset($node[$bagKey]['props']) && is_array($node[$bagKey]['props'])) {
+                    $node[$bagKey]['props']['src'] = $activeUrl;
+                    $node[$bagKey]['props']['srcLight'] = $lightUrl;
+                    $node[$bagKey]['props']['srcDark'] = $darkUrl;
+                }
+            }
         }
 
         if ($isBrandStrip) {
@@ -2156,6 +3837,12 @@ class DeviceUiSchemaNormalizer
         if (array_key_exists('themeMode', $schema['theme'])) {
             $schema['theme']['themeMode'] = $activeMode;
         }
+        if (array_key_exists('studioMode', $schema['theme'])) {
+            $studioMode = self::canonicalStudioMode((string) $schema['theme']['studioMode']);
+            if ($studioMode !== '') {
+                $schema['theme']['studioMode'] = $studioMode;
+            }
+        }
         $schema = self::applyAccountPaletteToExistingColors($schema, $activeMode);
         // Header and value colors were painted from the shared model palette.
         // Repaint them for this request only so one phone's Light does not keep
@@ -2622,10 +4309,27 @@ class DeviceUiSchemaNormalizer
         }
     }
 
+    /**
+     * Light and Dark are the only studio palettes. Retired names stay on the
+     * existing studioMode key; unknown values are left for the caller.
+     */
+    private static function canonicalStudioMode(string $mode): string
+    {
+        $mode = strtolower(trim($mode));
+        if ($mode === 'dark') {
+            return 'dark';
+        }
+        if ($mode === 'light' || $mode === 'ocean' || $mode === 'nature' || $mode === 'glass') {
+            return 'light';
+        }
+
+        return '';
+    }
+
     private static function activeThemeMode(array $theme): string
     {
         // studioMode keeps the authored Design Studio palette after runtime mode is "system".
-        $studio = strtolower(trim((string) ($theme['studioMode'] ?? '')));
+        $studio = self::canonicalStudioMode((string) ($theme['studioMode'] ?? ''));
         if ($studio === 'light' || $studio === 'dark') {
             return $studio;
         }
@@ -3284,6 +4988,27 @@ class DeviceUiSchemaNormalizer
                 $field['byteLength'] = $bytes;
             }
             if ($bytes < 1 && $name !== 'terminator') {
+                // Keep UI seed in asperui_value; never leave a packable wire byte
+                // (00 / 0A) on a zero-width Trigger — that produced A1E7000A.
+                $uiSeed = $field['asperui_value'] ?? null;
+                if (($uiSeed === null || $uiSeed === '')
+                    && isset($field['value'])
+                    && $field['value'] !== null
+                    && $field['value'] !== ''
+                    && !self::looksLikeProtocolHex($field['value'])
+                ) {
+                    $field['asperui_value'] = is_scalar($field['value']) ? (string) $field['value'] : '';
+                } elseif (($uiSeed === null || $uiSeed === '')
+                    && isset($field['value'])
+                    && self::hexBody($field['value']) !== ''
+                    && self::hexBody($field['value']) !== '0A'
+                    && !preg_match('/^0+$/', self::hexBody($field['value']))
+                ) {
+                    $field['asperui_value'] = (string) hexdec(self::hexBody($field['value']));
+                } elseif ($uiSeed === null || $uiSeed === '') {
+                    $field['asperui_value'] = '0';
+                }
+                $field['value'] = '';
                 $commands[$i] = $field;
                 continue;
             }
@@ -3790,6 +5515,11 @@ class DeviceUiSchemaNormalizer
             return $schema;
         }
 
+        $rawLive = self::fetchTestNodesPayload($nodeId);
+        if (self::isValidTestNodesPayload($rawLive, $nodeId)) {
+            self::$liveTestNodesDetails = self::orderNodeDetailsForNode($rawLive['node_details'], $nodeId);
+        }
+
         $existingConfig = isset($schema['deviceConfig']) && is_array($schema['deviceConfig'])
             ? $schema['deviceConfig']
             : [];
@@ -3864,8 +5594,12 @@ class DeviceUiSchemaNormalizer
             }
             $schema['meta']['app']['v2DisplayHandlers'] = true;
         } elseif ($preferStoredV2 && !empty($existingConfig)) {
-            // Stored V2 pages/frames win; legacy test_nodes only fills missing pages + status.
-            $mergedConfig = self::mergeDeviceConfigPages($existingConfig, $config);
+            // test_nodes pages keep their readings. Stored pages are added only
+            // when that page key is absent from the live payload.
+            $mergedConfig = self::mergeDeviceConfigPages(
+                !empty($config) ? $config : $existingConfig,
+                !empty($config) ? $existingConfig : []
+            );
             $schema['deviceConfig'] = $mergedConfig;
             $storedDetails = isset($schema['v2_node_details']) && is_array($schema['v2_node_details'])
                 ? $schema['v2_node_details']
@@ -4193,11 +5927,6 @@ class DeviceUiSchemaNormalizer
             }
             $pageKey = (string) $pageName;
             if (!isset($livePages[$pageKey]) || !is_array($livePages[$pageKey]) || empty($livePages[$pageKey])) {
-                $livePages[$pageKey] = $frames;
-                continue;
-            }
-            // Prefer the richer frame set when live only has empty stubs.
-            if (self::deviceConfigPageScore($frames) > self::deviceConfigPageScore($livePages[$pageKey])) {
                 $livePages[$pageKey] = $frames;
             }
         }
@@ -5372,19 +7101,13 @@ class DeviceUiSchemaNormalizer
 
         foreach ($pagesFromControls as $pageName => $frames) {
             $pageExists = isset($existingPages[$pageName]) && is_array($existingPages[$pageName]) && $existingPages[$pageName] !== [];
-            // V2 test-node pages are the wire source. Do not replace them with a
-            // stored control frame that merely has a longer hex string.
-            if ($v2PageAuthority && $pageExists) {
+            // Keep every page test_nodes (or the stored schema) already published.
+            // Control frames are Studio defaults and must not replace those readings.
+            // A page that exists only on controls can still be added for legacy models.
+            if ($v2PageAuthority || $pageExists) {
                 continue;
             }
-            if ($v2PageAuthority && !$pageExists) {
-                continue;
-            }
-            if (!isset($existingPages[$pageName]) || !is_array($existingPages[$pageName])
-                || self::deviceConfigPageScore($frames) > self::deviceConfigPageScore($existingPages[$pageName])
-            ) {
-                $existingPages[$pageName] = $frames;
-            }
+            $existingPages[$pageName] = $frames;
         }
 
         $schema['deviceConfig']['devices'][0]['pages'] = $existingPages;
@@ -5404,6 +7127,620 @@ class DeviceUiSchemaNormalizer
         }
 
         return $schema;
+    }
+
+    /**
+     * Point existing frames at the page key and frame name the device message uses.
+     * Does not add controls or fields.
+     */
+    private static function alignFramesToDeviceMessage(array $schema)
+    {
+        $addresses = self::liveFrameAddressIndex();
+        if ($addresses === []) {
+            return $schema;
+        }
+
+        if (isset($schema['deviceConfig']) && is_array($schema['deviceConfig'])) {
+            $schema['deviceConfig'] = self::rekeyConfigFrames($schema['deviceConfig'], $addresses);
+        }
+        if (isset($schema['node_details'][0]['config']) && is_array($schema['node_details'][0]['config'])) {
+            $schema['node_details'][0]['config'] = self::rekeyConfigFrames($schema['node_details'][0]['config'], $addresses);
+        }
+        if (isset($schema['state']['device']['config']) && is_array($schema['state']['device']['config'])) {
+            $schema['state']['device']['config'] = self::rekeyConfigFrames($schema['state']['device']['config'], $addresses);
+        }
+        if (isset($schema['deviceState']['config']) && is_array($schema['deviceState']['config'])) {
+            $schema['deviceState']['config'] = self::rekeyConfigFrames($schema['deviceState']['config'], $addresses);
+        }
+
+        if (!isset($schema['controls']) || !is_array($schema['controls'])) {
+            return $schema;
+        }
+
+        $pageNoTitle = [];
+        foreach ($schema['controls'] as $index => $control) {
+            if (!is_array($control)) {
+                continue;
+            }
+            $address = self::addressForControl($control, $addresses);
+            if ($address === null) {
+                continue;
+            }
+            $control['pageName'] = $address['page'];
+            if (isset($control['deviceFrame']) && is_array($control['deviceFrame'])) {
+                $control['deviceFrame']['name'] = $address['name'];
+            }
+            if (isset($control['protocolMeta']['frame']) && is_array($control['protocolMeta']['frame'])) {
+                $control['protocolMeta']['frame']['name'] = $address['name'];
+            }
+            $pageNo = trim((string) ($control['pageNo'] ?? ''));
+            if ($pageNo !== '') {
+                if (!isset($pageNoTitle[$pageNo])) {
+                    $pageNoTitle[$pageNo] = [];
+                }
+                $pageNoTitle[$pageNo][$address['page']] = true;
+            }
+            if (self::controlIsSlider($control) && is_numeric($address['display'])) {
+                self::extendSliderRangeToReading($control, (float) $address['display']);
+            }
+            $schema['controls'][$index] = $control;
+        }
+
+        if (isset($schema['pages']) && is_array($schema['pages'])) {
+            foreach ($schema['pages'] as $index => $page) {
+                if (!is_array($page)) {
+                    continue;
+                }
+                $pageNo = trim((string) ($page['pageNo'] ?? ''));
+                if ($pageNo === '' || empty($pageNoTitle[$pageNo]) || count($pageNoTitle[$pageNo]) !== 1) {
+                    continue;
+                }
+                $titleKeys = array_keys($pageNoTitle[$pageNo]);
+                $title = (string) $titleKeys[0];
+                $schema['pages'][$index]['title'] = $title;
+                $schema['pages'][$index]['pageName'] = $title;
+            }
+        }
+
+        return $schema;
+    }
+
+    /**
+     * Studio defaults are not the live reading. Leave the control waiting so the
+     * app socket can write state.parameters. Labels, commands, and options stay.
+     */
+    private static function openControlsForLiveSocket(array $schema)
+    {
+        if (!isset($schema['controls']) || !is_array($schema['controls'])) {
+            return $schema;
+        }
+        if (!isset($schema['deviceState']) || !is_array($schema['deviceState'])) {
+            $schema['deviceState'] = [];
+        }
+        $schema['deviceState']['preferLiveState'] = true;
+        $schema['deviceState']['liveStatePath'] = 'node_details[0].config.devices[0]';
+        $schema['deviceState']['mergeStrategy'] = 'deepMerge';
+
+        foreach ($schema['controls'] as $index => $control) {
+            if (!is_array($control)) {
+                continue;
+            }
+            $control['preferLiveState'] = true;
+            $control['valueLoading'] = true;
+            $control['loadingText'] = 'Loading...';
+            $control['value'] = '';
+            $control['initialValue'] = null;
+            if (!isset($control['component']) || !is_array($control['component'])) {
+                $control['component'] = [];
+            }
+            $control['component']['initialValue'] = null;
+            $control['component']['displayValue'] = '';
+            $control['component']['valueLoading'] = true;
+            if (!isset($control['component']['props']) || !is_array($control['component']['props'])) {
+                $control['component']['props'] = [];
+            }
+            $control['component']['props']['valueLoading'] = true;
+            $control['component']['props']['loading'] = true;
+            $control['component']['props']['loadingText'] = 'Loading...';
+            $control['component']['props']['placeholder'] = 'Loading...';
+            unset($control['component']['props']['value']);
+            if (isset($control['deviceFrame']) && is_array($control['deviceFrame'])) {
+                $control['deviceFrame'] = self::clearFrameReadingDisplay($control['deviceFrame']);
+            }
+            if (isset($control['protocolMeta']['frame']) && is_array($control['protocolMeta']['frame'])) {
+                $control['protocolMeta']['frame'] = self::clearFrameReadingDisplay($control['protocolMeta']['frame']);
+            }
+            $paramKey = trim((string) ($control['parameterKey'] ?? ''));
+            self::writeExistingParameterValue($schema, $paramKey, null, false);
+            $slug = strtolower((string) preg_replace('/[^a-z0-9]+/', '_', $paramKey));
+            $slug = trim($slug, '_');
+            if ($slug !== '' && $slug !== $paramKey) {
+                self::writeExistingParameterValue($schema, $slug, null, false);
+            }
+            $schema['controls'][$index] = $control;
+        }
+
+        if (isset($schema['deviceConfig']) && is_array($schema['deviceConfig'])) {
+            $schema['deviceConfig'] = self::clearConfigReadingDisplay($schema['deviceConfig']);
+        }
+        if (isset($schema['node_details'][0]['config']) && is_array($schema['node_details'][0]['config'])) {
+            $schema['node_details'][0]['config'] = self::clearConfigReadingDisplay($schema['node_details'][0]['config']);
+        }
+        if (isset($schema['state']['device']['config']) && is_array($schema['state']['device']['config'])) {
+            $schema['state']['device']['config'] = self::clearConfigReadingDisplay($schema['state']['device']['config']);
+        }
+        if (isset($schema['deviceState']['config']) && is_array($schema['deviceState']['config'])) {
+            $schema['deviceState']['config'] = self::clearConfigReadingDisplay($schema['deviceState']['config']);
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @return array<string, array{page:string,name:string,display:mixed}>
+     */
+    private static function liveFrameAddressIndex()
+    {
+        $details = self::$liveTestNodesDetails;
+        $pages = $details[0]['config']['devices'][0]['pages'] ?? null;
+        if (!is_array($pages)) {
+            return [];
+        }
+        $index = [];
+        foreach ($pages as $pageName => $frames) {
+            if (!is_array($frames)) {
+                continue;
+            }
+            $page = trim((string) $pageName);
+            if ($page === '') {
+                continue;
+            }
+            foreach ($frames as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $frame = isset($item['frame']) && is_array($item['frame']) ? $item['frame'] : $item;
+                if (!is_array($frame)) {
+                    continue;
+                }
+                $name = trim((string) ($frame['name'] ?? ''));
+                $key = self::liveNameKey($name);
+                if ($key === '' || isset($index[$key])) {
+                    continue;
+                }
+                $display = null;
+                foreach (['commands', 'response', 'error'] as $bucket) {
+                    foreach ($frame[$bucket] ?? [] as $field) {
+                        if (!is_array($field) || !self::fieldIsReadingSlot($field)) {
+                            continue;
+                        }
+                        $candidate = $field['asperui_value'] ?? null;
+                        if (!self::liveReadingPresent($candidate)) {
+                            $candidate = $field['value'] ?? null;
+                        }
+                        if (is_int($candidate) || is_float($candidate) || (is_string($candidate) && is_numeric(trim($candidate)))) {
+                            $display = $candidate + 0;
+                            break 2;
+                        }
+                    }
+                }
+                $index[$key] = [
+                    'page' => $page,
+                    'name' => $name,
+                    'display' => $display,
+                ];
+            }
+        }
+
+        return $index;
+    }
+
+    private static function addressForControl(array $control, array $addresses)
+    {
+        $candidates = [
+            $control['deviceFrame']['name'] ?? '',
+            $control['parameterName'] ?? '',
+            $control['parameter'] ?? '',
+            $control['label'] ?? '',
+        ];
+        foreach ($candidates as $candidate) {
+            $key = self::liveNameKey($candidate);
+            if ($key !== '' && isset($addresses[$key])) {
+                return $addresses[$key];
+            }
+        }
+
+        return null;
+    }
+
+    private static function rekeyConfigFrames(array $config, array $addresses)
+    {
+        if (!isset($config['devices'][0]['pages']) || !is_array($config['devices'][0]['pages'])) {
+            return $config;
+        }
+        $pages = [];
+        foreach ($config['devices'][0]['pages'] as $pageName => $frames) {
+            if (!is_array($frames)) {
+                continue;
+            }
+            foreach ($frames as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $targetPage = (string) $pageName;
+                if (isset($item['frame']) && is_array($item['frame'])) {
+                    $key = self::liveNameKey($item['frame']['name'] ?? '');
+                    if ($key !== '' && isset($addresses[$key])) {
+                        $item['frame']['name'] = $addresses[$key]['name'];
+                        $targetPage = $addresses[$key]['page'];
+                    }
+                }
+                if (!isset($pages[$targetPage])) {
+                    $pages[$targetPage] = [];
+                }
+                $pages[$targetPage][] = $item;
+            }
+        }
+        $config['devices'][0]['pages'] = $pages;
+        $config['devices'][0]['total_pages'] = (string) max(1, count($pages));
+
+        return $config;
+    }
+
+    private static function extendSliderRangeToReading(array &$control, $reading)
+    {
+        $min = null;
+        $max = null;
+        if (isset($control['constraints']['minimum']) && is_numeric($control['constraints']['minimum'])) {
+            $min = (float) $control['constraints']['minimum'];
+        } elseif (isset($control['component']['props']['min']) && is_numeric($control['component']['props']['min'])) {
+            $min = (float) $control['component']['props']['min'];
+        }
+        if (isset($control['constraints']['maximum']) && is_numeric($control['constraints']['maximum'])) {
+            $max = (float) $control['constraints']['maximum'];
+        } elseif (isset($control['component']['props']['max']) && is_numeric($control['component']['props']['max'])) {
+            $max = (float) $control['component']['props']['max'];
+        }
+        if ($min === null || $max === null || $max < $min) {
+            return;
+        }
+        $changed = false;
+        if ($reading < $min) {
+            $min = $reading;
+            $changed = true;
+        }
+        if ($reading > $max) {
+            $max = $reading;
+            $changed = true;
+        }
+        if ($changed) {
+            self::applySliderRange($control, $min, $max);
+        }
+    }
+
+    private static function clearConfigReadingDisplay(array $config)
+    {
+        if (!isset($config['devices'][0]['pages']) || !is_array($config['devices'][0]['pages'])) {
+            return $config;
+        }
+        foreach ($config['devices'][0]['pages'] as $pageName => $frames) {
+            if (!is_array($frames)) {
+                continue;
+            }
+            foreach ($frames as $index => $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                if (isset($item['frame']) && is_array($item['frame'])) {
+                    $item['frame'] = self::clearFrameReadingDisplay($item['frame']);
+                    $frames[$index] = $item;
+                }
+            }
+            $config['devices'][0]['pages'][$pageName] = $frames;
+        }
+
+        return $config;
+    }
+
+    private static function fieldIsReadingSlot(array $field)
+    {
+        $role = self::canonicalizeProtocolFieldName($field['Field_description'] ?? ($field['field_description'] ?? ''));
+
+        return in_array($role, ['data', 'trigger'], true);
+    }
+
+    private static function clearFrameReadingDisplay(array $frame)
+    {
+        foreach (['commands', 'response', 'error'] as $bucket) {
+            if (!isset($frame[$bucket]) || !is_array($frame[$bucket])) {
+                continue;
+            }
+            foreach ($frame[$bucket] as $index => $field) {
+                if (!is_array($field)) {
+                    continue;
+                }
+                if (!self::fieldIsReadingSlot($field)) {
+                    continue;
+                }
+                if (array_key_exists('asperui_value', $field)) {
+                    $field['asperui_value'] = '';
+                }
+                $frame[$bucket][$index] = $field;
+            }
+        }
+
+        return $frame;
+    }
+
+    /**
+     * Copy test_nodes value / asperui_value onto the schema fields that already
+     * exist. Page lists, controls, and field keys stay as published.
+     */
+    private static function applyLiveTestNodesFieldValues(array $schema)
+    {
+        $liveDetails = self::$liveTestNodesDetails;
+        if ($liveDetails === [] || !isset($liveDetails[0]) || !is_array($liveDetails[0])) {
+            return $schema;
+        }
+
+        $liveConfig = isset($liveDetails[0]['config']) && is_array($liveDetails[0]['config'])
+            ? $liveDetails[0]['config']
+            : [];
+        $livePages = isset($liveConfig['devices'][0]['pages']) && is_array($liveConfig['devices'][0]['pages'])
+            ? $liveConfig['devices'][0]['pages']
+            : [];
+        if ($livePages !== []) {
+            $schema = self::overlayLivePagesOnSchema($schema, $livePages);
+        }
+
+        if (isset($liveDetails[0]['status']['connectivity']) && is_array($liveDetails[0]['status']['connectivity'])
+            && isset($schema['node_details'][0]) && is_array($schema['node_details'][0])
+        ) {
+            if (!isset($schema['node_details'][0]['status']) || !is_array($schema['node_details'][0]['status'])) {
+                $schema['node_details'][0]['status'] = [];
+            }
+            if (!isset($schema['node_details'][0]['status']['connectivity'])
+                || !is_array($schema['node_details'][0]['status']['connectivity'])
+            ) {
+                $schema['node_details'][0]['status']['connectivity'] = [];
+            }
+            foreach (['connected', 'timestamp'] as $statusKey) {
+                if (array_key_exists($statusKey, $liveDetails[0]['status']['connectivity'])) {
+                    $schema['node_details'][0]['status']['connectivity'][$statusKey] = $liveDetails[0]['status']['connectivity'][$statusKey];
+                }
+            }
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $livePages
+     */
+    private static function overlayLivePagesOnSchema(array $schema, array $livePages)
+    {
+        $liveByFrame = [];
+        foreach ($livePages as $pageName => $frames) {
+            if (!is_array($frames)) {
+                continue;
+            }
+            $pageKey = self::liveNameKey($pageName);
+            foreach ($frames as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $frame = isset($item['frame']) && is_array($item['frame']) ? $item['frame'] : $item;
+                if (!is_array($frame)) {
+                    continue;
+                }
+                $frameKey = self::liveNameKey(isset($frame['name']) ? $frame['name'] : '');
+                if ($frameKey === '') {
+                    continue;
+                }
+                if (!isset($liveByFrame[$frameKey])) {
+                    $liveByFrame[$frameKey] = [];
+                }
+                $liveByFrame[$frameKey][] = [
+                    'pageKey' => $pageKey,
+                    'frame' => $frame,
+                ];
+            }
+        }
+        if ($liveByFrame === []) {
+            return $schema;
+        }
+
+        $configPaths = [];
+        if (isset($schema['deviceConfig']) && is_array($schema['deviceConfig'])) {
+            $configPaths[] = 'deviceConfig';
+        }
+        if (isset($schema['node_details'][0]['config']) && is_array($schema['node_details'][0]['config'])) {
+            $configPaths[] = 'node_details';
+        }
+        if (isset($schema['state']['device']['config']) && is_array($schema['state']['device']['config'])) {
+            $schema['state']['device']['config'] = self::overlayLivePagesOnConfig($schema['state']['device']['config'], $liveByFrame);
+        }
+        if (isset($schema['deviceState']['config']) && is_array($schema['deviceState']['config'])) {
+            $schema['deviceState']['config'] = self::overlayLivePagesOnConfig($schema['deviceState']['config'], $liveByFrame);
+        }
+        if (in_array('deviceConfig', $configPaths, true)) {
+            $schema['deviceConfig'] = self::overlayLivePagesOnConfig($schema['deviceConfig'], $liveByFrame);
+        }
+        if (in_array('node_details', $configPaths, true)) {
+            $schema['node_details'][0]['config'] = self::overlayLivePagesOnConfig($schema['node_details'][0]['config'], $liveByFrame);
+        }
+
+        if (isset($schema['controls']) && is_array($schema['controls'])) {
+            foreach ($schema['controls'] as $index => $control) {
+                if (!is_array($control)) {
+                    continue;
+                }
+                $pageKey = self::liveNameKey(isset($control['pageName']) ? $control['pageName'] : '');
+                foreach (['deviceFrame', 'protocolMeta'] as $slot) {
+                    if ($slot === 'protocolMeta') {
+                        if (!isset($control['protocolMeta']['frame']) || !is_array($control['protocolMeta']['frame'])) {
+                            continue;
+                        }
+                        $control['protocolMeta']['frame'] = self::overlayLiveFrame(
+                            $control['protocolMeta']['frame'],
+                            $liveByFrame,
+                            $pageKey
+                        );
+                        continue;
+                    }
+                    if (!isset($control['deviceFrame']) || !is_array($control['deviceFrame'])) {
+                        continue;
+                    }
+                    $control['deviceFrame'] = self::overlayLiveFrame($control['deviceFrame'], $liveByFrame, $pageKey);
+                }
+                $schema['controls'][$index] = $control;
+            }
+        }
+
+        return $schema;
+    }
+
+    private static function overlayLivePagesOnConfig(array $config, array $liveByFrame)
+    {
+        if (!isset($config['devices'][0]['pages']) || !is_array($config['devices'][0]['pages'])) {
+            return $config;
+        }
+        foreach ($config['devices'][0]['pages'] as $pageName => $frames) {
+            if (!is_array($frames)) {
+                continue;
+            }
+            $pageKey = self::liveNameKey($pageName);
+            foreach ($frames as $index => $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                if (isset($item['frame']) && is_array($item['frame'])) {
+                    $item['frame'] = self::overlayLiveFrame($item['frame'], $liveByFrame, $pageKey);
+                    $frames[$index] = $item;
+                    continue;
+                }
+                $frames[$index] = self::overlayLiveFrame($item, $liveByFrame, $pageKey);
+            }
+            $config['devices'][0]['pages'][$pageName] = $frames;
+        }
+
+        return $config;
+    }
+
+    private static function overlayLiveFrame(array $frame, array $liveByFrame, $pageKey)
+    {
+        $frameKey = self::liveNameKey(isset($frame['name']) ? $frame['name'] : '');
+        if ($frameKey === '' || empty($liveByFrame[$frameKey])) {
+            return $frame;
+        }
+        $chosen = $liveByFrame[$frameKey][0]['frame'];
+        foreach ($liveByFrame[$frameKey] as $candidate) {
+            if ($pageKey !== '' && isset($candidate['pageKey']) && $candidate['pageKey'] === $pageKey) {
+                $chosen = $candidate['frame'];
+                break;
+            }
+        }
+        if (!is_array($chosen)) {
+            return $frame;
+        }
+
+        foreach (['commands', 'response', 'error'] as $bucket) {
+            if (!isset($frame[$bucket]) || !is_array($frame[$bucket])
+                || !isset($chosen[$bucket]) || !is_array($chosen[$bucket])
+            ) {
+                continue;
+            }
+            $queues = [];
+            foreach ($chosen[$bucket] as $liveField) {
+                if (!is_array($liveField)) {
+                    continue;
+                }
+                $key = self::liveFieldMatchKey($liveField);
+                if ($key === '') {
+                    continue;
+                }
+                if (!isset($queues[$key])) {
+                    $queues[$key] = [];
+                }
+                $queues[$key][] = $liveField;
+            }
+            foreach ($frame[$bucket] as $index => $field) {
+                if (!is_array($field)) {
+                    continue;
+                }
+                $key = self::liveFieldMatchKey($field);
+                if ($key === '' || empty($queues[$key])) {
+                    continue;
+                }
+                $liveField = array_shift($queues[$key]);
+                if (!is_array($liveField)) {
+                    continue;
+                }
+                if (self::liveReadingPresent(isset($liveField['value']) ? $liveField['value'] : null)) {
+                    $field['value'] = $liveField['value'];
+                }
+                if (array_key_exists('asperui_value', $liveField)
+                    && self::liveReadingPresent($liveField['asperui_value'])
+                ) {
+                    $field['asperui_value'] = $liveField['asperui_value'];
+                }
+                $frame[$bucket][$index] = $field;
+            }
+        }
+
+        return $frame;
+    }
+
+    private static function liveFieldMatchKey(array $field)
+    {
+        $description = trim((string) ($field['Field_description'] ?? ($field['field_description'] ?? '')));
+        $defaultName = trim((string) ($field['default_name'] ?? ''));
+        $role = self::canonicalizeProtocolFieldName($description !== '' ? $description : $defaultName);
+        if (in_array($role, ['data', 'trigger'], true)) {
+            $specific = self::liveNameKey($defaultName);
+            if ($specific !== '' && !in_array($specific, ['data', 'trigger'], true)) {
+                return $specific;
+            }
+            $fromDescription = self::liveNameKey($description);
+            if ($fromDescription !== '' && !in_array($fromDescription, ['data', 'trigger'], true)) {
+                return $fromDescription;
+            }
+            $pos = (int) ($field['byte_start_position'] ?? ($field['start_byte'] ?? 0));
+            if ($pos > 0) {
+                return $role . '@' . $pos;
+            }
+
+            return $role;
+        }
+        if ($role !== '') {
+            return $role;
+        }
+
+        return self::liveNameKey($defaultName !== '' ? $defaultName : $description);
+    }
+
+    private static function liveNameKey($name)
+    {
+        $name = strtolower(trim((string) $name));
+        $name = preg_replace('/\([^)]*\)/', '', $name);
+        $name = preg_replace('/[^a-z0-9]+/', '', (string) $name);
+
+        return (string) $name;
+    }
+
+    /**
+     * @param mixed $value
+     */
+    private static function liveReadingPresent($value)
+    {
+        if ($value === null || is_array($value)) {
+            return false;
+        }
+        if (is_string($value) && trim($value) === '') {
+            return false;
+        }
+
+        return true;
     }
 
     private static function orderNodeDetailsForNode(array $nodeDetails, $nodeId)
@@ -6464,6 +8801,7 @@ class DeviceUiSchemaNormalizer
             'menu' => '<line x1="4" x2="20" y1="12" y2="12"></line><line x1="4" x2="20" y1="6" y2="6"></line><line x1="4" x2="20" y1="18" y2="18"></line>',
             'code' => '<path d="m16 18 6-6-6-6"></path><path d="m8 6-6 6 6 6"></path>',
             'edit' => '<path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>',
+            'pencil' => '<path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>',
             'play' => '<polygon points="5 3 19 12 5 21 5 3"></polygon>',
             'eye' => '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>',
             'plug' => '<path d="M12 22v-5"></path><path d="M9 8V2"></path><path d="M15 8V2"></path><path d="M7 8h10v4a5 5 0 0 1-10 0V8Z"></path>',
@@ -6473,7 +8811,7 @@ class DeviceUiSchemaNormalizer
             'send', 'gauge', 'bolt', 'clock', 'file', 'fan', 'refresh-cw', 'wifi',
             'target', 'zap', 'radio', 'info', 'power', 'check-circle', 'cpu', 'air-flow',
             'motor', 'sliders', 'sun', 'palette', 'aperture', 'humidity', 'snow-flake',
-            'bluetooth', 'bell', 'menu', 'code', 'edit', 'play', 'eye', 'plug', 'volume-2',
+            'bluetooth', 'bell', 'menu', 'code', 'edit', 'pencil', 'play', 'eye', 'plug', 'volume-2',
         ];
         if (!isset($schema['icons']) || !is_array($schema['icons'])) {
             $schema['icons'] = [];
@@ -7314,11 +9652,116 @@ class DeviceUiSchemaNormalizer
         }
 
         return [
+            'variant' => 'radio',
             'options' => ['Hexa', 'Text'],
             'value' => $mode,
             'encodeTextToHex' => true,
             'convertOnSend' => true,
+            'helperText' => 'Hex to send:',
         ];
+    }
+
+    /**
+     * Writable Enter Text starts locked on the current value.
+     * Edit enables the field, Done fires the existing send action.
+     * Send Data is handled before this and is not passed in.
+     */
+    private static function applyEditDoneTextContract(array $control)
+    {
+        $binding = trim((string) (isset($control['binding']) ? $control['binding'] : ''));
+        if (!isset($control['component']) || !is_array($control['component'])) {
+            $control['component'] = [];
+        }
+        if (!isset($control['component']['props']) || !is_array($control['component']['props'])) {
+            $control['component']['props'] = [];
+        }
+        $button = (isset($control['component']['props']['sendButton']) && is_array($control['component']['props']['sendButton']))
+            ? $control['component']['props']['sendButton']
+            : [];
+        $control['component']['props']['sendButton'] = self::stampEditDoneButton($button, $binding);
+        $control['component']['props']['commitMode'] = 'editDone';
+        $control['component']['props']['editGate'] = [
+            'startLocked' => true,
+            'idleLabel' => 'Edit',
+            'commitLabel' => 'Done',
+        ];
+        if (!empty($control['component']['widgetTree']) && is_array($control['component']['widgetTree'])) {
+            self::stampEditDoneOnTree($control['component']['widgetTree'], $binding);
+        }
+
+        return $control;
+    }
+
+    private static function stampEditDoneButton(array $button, $binding)
+    {
+        $button['label'] = 'Edit';
+        $button['icon'] = 'edit';
+        $button['mode'] = 'editDone';
+        $button['idleLabel'] = 'Edit';
+        $button['commitLabel'] = 'Done';
+        $button['idleIcon'] = 'edit';
+        $button['commitIcon'] = 'check';
+        $button['startLocked'] = true;
+        if (!isset($button['action']) || !is_array($button['action'])) {
+            $button['action'] = [
+                'type' => 'send',
+                'binding' => (string) $binding,
+            ];
+        } else {
+            $button['action']['type'] = 'send';
+            if (trim((string) (isset($button['action']['binding']) ? $button['action']['binding'] : '')) === '' && $binding !== '') {
+                $button['action']['binding'] = (string) $binding;
+            }
+        }
+
+        return $button;
+    }
+
+    private static function stampEditDoneOnTree(&$node, $binding, $depth = 0)
+    {
+        if (!is_array($node) || $depth > 40) {
+            return;
+        }
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($node['type'] ?? '')));
+        if ($type === 'textfield') {
+            foreach (['props', 'properties'] as $bagKey) {
+                if (!isset($node[$bagKey]) || !is_array($node[$bagKey])) {
+                    continue;
+                }
+                $bags = [&$node[$bagKey]];
+                if (isset($node[$bagKey]['props']) && is_array($node[$bagKey]['props'])) {
+                    $bags[] = &$node[$bagKey]['props'];
+                }
+                foreach ($bags as &$bag) {
+                    if (!empty($bag['inputMode']) && is_array($bag['inputMode'])) {
+                        continue;
+                    }
+                    $nodeBinding = $binding;
+                    if ($nodeBinding === '' && isset($bag['binding'])) {
+                        $nodeBinding = (string) $bag['binding'];
+                    }
+                    $button = (isset($bag['sendButton']) && is_array($bag['sendButton'])) ? $bag['sendButton'] : [];
+                    if (!empty($button['inputMode']) && is_array($button['inputMode'])) {
+                        continue;
+                    }
+                    $bag['commitMode'] = 'editDone';
+                    $bag['editGate'] = [
+                        'startLocked' => true,
+                        'idleLabel' => 'Edit',
+                        'commitLabel' => 'Done',
+                    ];
+                    $bag['sendButton'] = self::stampEditDoneButton($button, $nodeBinding);
+                }
+                unset($bag);
+            }
+        }
+        foreach ($node as $key => &$child) {
+            if ($key === 'sendButton' || $key === 'editGate' || !is_array($child)) {
+                continue;
+            }
+            self::stampEditDoneOnTree($child, $binding, $depth + 1);
+        }
+        unset($child);
     }
 
     private static function controlLooksLikeSendData(array $control)
@@ -7363,21 +9806,68 @@ class DeviceUiSchemaNormalizer
             $control['uiParts'] = ['textField', 'sendButton'];
             $control['uiCount'] = isset($control['uiCount']) ? $control['uiCount'] : 2;
             $control['relatedUiCount'] = isset($control['relatedUiCount']) ? $control['relatedUiCount'] : 3;
+            $control = self::applyEditDoneTextContract($control);
 
             return $control;
         }
 
         $inputMode = self::normalizeInputModeProps($existing);
         $control['component']['props']['inputMode'] = $inputMode;
+        $control['component']['props']['helperText'] = 'Hex to send:';
+        $control['component']['props']['hintText'] = 'Hex to send:';
         if (!isset($control['component']['props']['sendButton']) || !is_array($control['component']['props']['sendButton'])) {
             $control['component']['props']['sendButton'] = [];
         }
         $control['component']['props']['sendButton']['inputMode'] = $inputMode;
+        $currentSend = $control['value'] ?? ($control['initialValue'] ?? null);
+        if ($currentSend === null || trim((string) $currentSend) === '') {
+            $control['value'] = '0';
+            $control['initialValue'] = '0';
+            $control['component']['initialValue'] = '0';
+            $control['component']['props']['value'] = '0';
+        }
         $control['uiParts'] = ['inputMode', 'textField', 'sendButton'];
         $control['uiCount'] = 3;
         $control['relatedUiCount'] = 4;
+        if (!empty($control['component']['widgetTree']) && is_array($control['component']['widgetTree'])) {
+            self::writeSendDataContractOnTree($control['component']['widgetTree'], $inputMode, $control['value'] ?? '0');
+        }
 
         return $control;
+    }
+
+    private static function writeSendDataContractOnTree(&$node, array $inputMode, $value, $depth = 0): void
+    {
+        if (!is_array($node) || $depth > 40) {
+            return;
+        }
+        $type = strtolower(str_replace(['_', '-'], '', (string) ($node['type'] ?? '')));
+        if ($type === 'textfield') {
+            foreach (['props', 'properties'] as $bagKey) {
+                if (!isset($node[$bagKey]) || !is_array($node[$bagKey])) {
+                    continue;
+                }
+                $bags = [&$node[$bagKey]];
+                if (isset($node[$bagKey]['props']) && is_array($node[$bagKey]['props'])) {
+                    $bags[] = &$node[$bagKey]['props'];
+                }
+                foreach ($bags as &$bag) {
+                    $bag['inputMode'] = $inputMode;
+                    $bag['helperText'] = 'Hex to send:';
+                    $bag['hintText'] = 'Hex to send:';
+                    if (!isset($bag['value']) || trim((string) $bag['value']) === '') {
+                        $bag['value'] = (string) $value;
+                    }
+                }
+                unset($bag);
+            }
+        }
+        foreach ($node as $key => &$child) {
+            if (is_array($child) && !self::schemaWalkSkipKey($key)) {
+                self::writeSendDataContractOnTree($child, $inputMode, $value, $depth + 1);
+            }
+        }
+        unset($child);
     }
 
     private static function isGetStatusParameterName($name)
@@ -7424,10 +9914,268 @@ class DeviceUiSchemaNormalizer
     }
 
     /**
+     * Display token for a status console line. Does not rename the parameter.
+     */
+    private static function getStatusConsoleToken(array $control)
+    {
+        $meta = isset($control['protocolMeta']) && is_array($control['protocolMeta']) ? $control['protocolMeta'] : [];
+        $candidates = [
+            isset($meta['field_description']) ? $meta['field_description'] : '',
+            isset($meta['field_name']) ? $meta['field_name'] : '',
+            isset($control['componentLabel']) ? $control['componentLabel'] : '',
+            isset($control['label']) ? $control['label'] : '',
+        ];
+        $generic = ['data' => true, 'trigger' => true, 'command' => true, 'response' => true, 'error' => true, 'none' => true, 'button' => true, 'text' => true, 'checkstatus' => true];
+        foreach ($candidates as $candidate) {
+            $raw = trim((string) $candidate);
+            if ($raw === '') {
+                continue;
+            }
+            $lower = strtolower($raw);
+            if (isset($generic[$lower]) || strpos($lower, 'get status') !== false) {
+                continue;
+            }
+            $token = strtolower((string) preg_replace('/[^a-z0-9]+/', '', $lower));
+            if ($token !== '') {
+                return $token;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Prefer the option label (On) over the stored code (01). Display only.
+     */
+    private static function getStatusConsoleDisplayValue($raw, array $meta)
+    {
+        $rawText = trim((string) $raw);
+        $rawKey = strtolower($rawText);
+        $items = isset($meta['items']) && is_array($meta['items']) ? array_values($meta['items']) : [];
+        $values = isset($meta['item_values']) && is_array($meta['item_values']) ? array_values($meta['item_values']) : [];
+        foreach ($values as $index => $itemValue) {
+            if (strtolower(trim((string) $itemValue)) !== $rawKey) {
+                continue;
+            }
+            $label = isset($items[$index]) ? trim((string) $items[$index]) : '';
+            if ($label !== '') {
+                return strtolower($label);
+            }
+        }
+        foreach ($items as $item) {
+            $label = trim((string) $item);
+            if ($label !== '' && strtolower($label) === $rawKey) {
+                return strtolower($label);
+            }
+        }
+
+        return strtolower($rawText);
+    }
+
+    /**
+     * name=value display line. The stored parameter value is left unchanged.
+     */
+    private static function getStatusConsoleLine(array $control)
+    {
+        $token = self::getStatusConsoleToken($control);
+        if ($token === '') {
+            return '';
+        }
+        $raw = '';
+        if (isset($control['value']) && $control['value'] !== '' && $control['value'] !== null) {
+            $raw = $control['value'];
+        } elseif (isset($control['initialValue']) && $control['initialValue'] !== '' && $control['initialValue'] !== null) {
+            $raw = $control['initialValue'];
+        } elseif (isset($control['component']['initialValue']) && $control['component']['initialValue'] !== '' && $control['component']['initialValue'] !== null) {
+            $raw = $control['component']['initialValue'];
+        }
+        $value = self::getStatusConsoleDisplayValue($raw, isset($control['protocolMeta']) && is_array($control['protocolMeta']) ? $control['protocolMeta'] : []);
+
+        return $token . '=' . ($value !== '' ? $value : '--');
+    }
+
+    /**
+     * Button label only. parameterName, parameterKey, and binding stay as published.
+     */
+    private static function paintGetStatusCommandLabel(array $control)
+    {
+        $apiName = trim((string) self::firstNonEmpty(
+            isset($control['parameterName']) ? $control['parameterName'] : null,
+            isset($control['parameter']) ? $control['parameter'] : null,
+            isset($control['label']) ? $control['label'] : null
+        ));
+        if ($apiName !== '' && stripos($apiName, 'get status') !== false) {
+            $control['label'] = $apiName;
+        }
+        if (!isset($control['component']) || !is_array($control['component'])) {
+            $control['component'] = [];
+        }
+        if (!isset($control['component']['props']) || !is_array($control['component']['props'])) {
+            $control['component']['props'] = [];
+        }
+        $control['component']['props']['label'] = $control['label'];
+        $control['component']['props']['title'] = $control['label'];
+        $control['component']['props']['buttonText'] = 'Check Status';
+        $control['component']['props']['statusConsoleToggle'] = true;
+        if (isset($control['component']['widgetTree']) && is_array($control['component']['widgetTree'])) {
+            self::paintGetStatusCommandTree($control['component']['widgetTree'], (string) $control['label']);
+        }
+
+        return $control;
+    }
+
+    private static function paintGetStatusCommandTree(array &$node, $apiName = '')
+    {
+        if (isset($node['properties']['props']) && is_array($node['properties']['props'])) {
+            $widget = strtolower(trim((string) ($node['type'] ?? '')));
+            if ($widget === 'parametercard') {
+                $cardLabel = trim((string) $apiName);
+                if ($cardLabel !== '') {
+                    $node['properties']['props']['label'] = $cardLabel;
+                    $node['properties']['props']['title'] = $cardLabel;
+                    $node['properties']['props']['value'] = $cardLabel;
+                }
+            }
+            if (in_array($widget, ['powerbutton', 'elevatedbutton', 'button', 'filledbutton'], true)) {
+                $node['properties']['props']['label'] = 'Check Status';
+                $node['properties']['props']['text'] = 'Check Status';
+            }
+        }
+        if (!isset($node['children']) || !is_array($node['children'])) {
+            return;
+        }
+        foreach ($node['children'] as &$child) {
+            if (is_array($child)) {
+                self::paintGetStatusCommandTree($child, $apiName);
+            }
+        }
+        unset($child);
+    }
+
+    /**
+     * Replace the response widget children with one console line.
+     * componentType, flutterWidget, binding, and the parameter value stay put.
+     */
+    private static function paintGetStatusConsoleLine(array $control, $line)
+    {
+        $line = trim((string) $line);
+        if ($line === '') {
+            return $control;
+        }
+        if (!isset($control['component']) || !is_array($control['component'])) {
+            $control['component'] = [];
+        }
+        if (!isset($control['component']['props']) || !is_array($control['component']['props'])) {
+            $control['component']['props'] = [];
+        }
+        // Console text only. Keep value / initialValue as the live-binding seed so the
+        // app can treat "live == starting value" as no reply yet and show the snapshot.
+        $parts = explode('=', $line, 2);
+        $snapshotValue = isset($parts[1]) ? trim((string) $parts[1]) : '';
+        $control['component']['props']['statusConsoleLine'] = $line;
+        $control['component']['props']['statusConsoleSnapshotValue'] = $snapshotValue;
+        $control['component']['props']['readOnly'] = true;
+        $control['component']['props']['interactive'] = false;
+        if (!isset($control['component']['widgetTree']) || !is_array($control['component']['widgetTree'])) {
+            $control['component']['widgetTree'] = [
+                'type' => 'ParameterCard',
+                'properties' => ['props' => []],
+                'children' => [],
+            ];
+        }
+        $tree = &$control['component']['widgetTree'];
+        if (!isset($tree['properties']) || !is_array($tree['properties'])) {
+            $tree['properties'] = [];
+        }
+        if (!isset($tree['properties']['props']) || !is_array($tree['properties']['props'])) {
+            $tree['properties']['props'] = [];
+        }
+        $tree['properties']['props']['statusConsoleLine'] = $line;
+        $tree['properties']['props']['statusConsoleSnapshotValue'] = $snapshotValue;
+        $tree['properties']['props']['readOnly'] = true;
+        $tree['properties']['props']['interactive'] = false;
+        unset($tree);
+
+        return $control;
+    }
+
+    /**
+     * Put every response line on the command as one console string.
+     * Parameter names, keys, bindings, and stored values stay unchanged.
+     */
+    private static function attachGetStatusConsoleText(array $schema)
+    {
+        if (empty($schema['controls']) || !is_array($schema['controls'])) {
+            return $schema;
+        }
+        $groups = [];
+        foreach ($schema['controls'] as $control) {
+            if (!is_array($control)) {
+                continue;
+            }
+            $name = self::firstNonEmpty(
+                isset($control['parameterName']) ? $control['parameterName'] : null,
+                isset($control['parameter']) ? $control['parameter'] : null,
+                isset($control['label']) ? $control['label'] : null
+            );
+            if (!self::isGetStatusParameterName($name)) {
+                continue;
+            }
+            $source = self::controlUiTypeSource($control);
+            $slug = self::getStatusRevealBinding($control);
+            if (!isset($groups[$slug])) {
+                $groups[$slug] = ['commandIndex' => null, 'lines' => []];
+            }
+            if ($source === 'response') {
+                $line = '';
+                if (!empty($control['component']['props']['statusConsoleLine'])) {
+                    $line = (string) $control['component']['props']['statusConsoleLine'];
+                }
+                if ($line === '') {
+                    $line = self::getStatusConsoleLine($control);
+                }
+                if ($line !== '') {
+                    $groups[$slug]['lines'][] = $line;
+                }
+                continue;
+            }
+            if ($source !== 'error' && $groups[$slug]['commandIndex'] === null) {
+                $groups[$slug]['commandIndex'] = true;
+                $groups[$slug]['binding'] = $slug;
+                $groups[$slug]['commandId'] = isset($control['id']) ? $control['id'] : '';
+            }
+        }
+        foreach ($schema['controls'] as $index => $control) {
+            if (!is_array($control)) {
+                continue;
+            }
+            $slug = self::getStatusRevealBinding($control);
+            if (!isset($groups[$slug]) || empty($groups[$slug]['commandId'])) {
+                continue;
+            }
+            if ((string) ($control['id'] ?? '') !== (string) $groups[$slug]['commandId']) {
+                continue;
+            }
+            if (!isset($control['component']) || !is_array($control['component'])) {
+                $control['component'] = [];
+            }
+            if (!isset($control['component']['props']) || !is_array($control['component']['props'])) {
+                $control['component']['props'] = [];
+            }
+            $control['component']['props']['statusConsoleText'] = implode("\n", $groups[$slug]['lines']);
+            $control['component']['props']['statusConsoleLines'] = $groups[$slug]['lines'];
+            $schema['controls'][$index] = $control;
+        }
+
+        return $schema;
+    }
+
+    /**
      * Foundation Get Status contract for Flutter:
-     * - response controls start collapsed (visibleWhen + initiallyExpanded false)
-     * - command tap toggles state.getStatusResponse.*.open
-     * - state seeds open=false so the dropdown is closed on first paint
+     * - card keeps API name (Command Get Status); button text is Check Status
+     * - tap toggles state.getStatusResponse.*.open
+     * - response parameters stay in place and render as name=value console lines
+     * - state seeds open=false so the console is closed on first paint
      */
     private static function applyGetStatusRevealContract(array $schema)
     {
@@ -7477,6 +10225,9 @@ class DeviceUiSchemaNormalizer
                         'revealBinding' => $revealBinding,
                         'visibleWhen' => $revealBinding . ' == true',
                     ]);
+                    if ($source === 'response') {
+                        $control = self::paintGetStatusConsoleLine($control, self::getStatusConsoleLine($control));
+                    }
                 }
             }
 
@@ -7528,6 +10279,9 @@ class DeviceUiSchemaNormalizer
                     'revealsResponse' => true,
                     'revealBinding' => $revealBinding,
                 ]);
+                if ($source !== 'response' && $source !== 'error') {
+                    $control = self::paintGetStatusCommandLabel($control);
+                }
             }
 
             $schema['controls'][$index] = $control;
@@ -7549,6 +10303,8 @@ class DeviceUiSchemaNormalizer
             }
             $schema['state']['getStatusResponse'] = $existing;
         }
+
+        $schema = self::attachGetStatusConsoleText($schema);
 
         // Mirror contract onto ParameterCard nodes in the widget tree.
         if (isset($schema['ui']['widgetTree']) && is_array($schema['ui']['widgetTree'])
@@ -7591,9 +10347,11 @@ class DeviceUiSchemaNormalizer
         }
 
         $notes = [
+            'Get Status card label/title must stay the API name (Command Get Status / Get Status). Only component.props.buttonText is Check Status.',
             'Get Status command onTap must TOGGLE state.getStatusResponse.<slug>.open (action.toggle=true). Setting true once will open but never close.',
-            'Response fields use visibleWhen / revealBinding against that same boolean and start closed (open=false).',
-            'Do not collapse or hide the command control; only response payload starts collapsed.',
+            'Response parameters, bindings, and component types stay unchanged. Prefer one read-only console from component.props.statusConsoleText / statusConsoleLines (fallback: each statusConsoleLine), example childlock=on. Do not render response fields as dropdowns, switches, or sliders.',
+            'Response lines use visibleWhen / revealBinding against that same boolean and start closed (open=false).',
+            'Do not collapse or hide the Check Status button; only the console starts collapsed.',
             'Process both the device send action and the reveal update action on the same tap when both are present.',
         ];
 
@@ -7673,6 +10431,35 @@ class DeviceUiSchemaNormalizer
                         'revealBinding' => $props['revealBinding'] ?? null,
                     ]);
                 }
+                if (!empty($props['statusConsoleLine'])) {
+                    if (!isset($node['properties']) || !is_array($node['properties'])) {
+                        $node['properties'] = [];
+                    }
+                    if (!isset($node['properties']['props']) || !is_array($node['properties']['props'])) {
+                        $node['properties']['props'] = [];
+                    }
+                    $line = (string) $props['statusConsoleLine'];
+                    $node['properties']['props']['value'] = $line;
+                    $node['properties']['props']['hideLabel'] = true;
+                    $node['properties']['props']['showTitle'] = false;
+                    $node['properties']['props']['variant'] = 'terminal';
+                    $node['children'] = [[
+                        'type' => 'Text',
+                        'properties' => [
+                            'props' => [
+                                'text' => $line,
+                                'value' => $line,
+                                'variant' => 'terminal',
+                                'fontFamily' => 'monospace',
+                                'fontSize' => 12,
+                                'fontWeight' => 600,
+                                'color' => '#E5E7EB',
+                                'textColor' => '#E5E7EB',
+                            ],
+                        ],
+                        'children' => [],
+                    ]];
+                }
                 if (!empty($props['revealsResponse'])) {
                     if (!isset($node['properties']) || !is_array($node['properties'])) {
                         $node['properties'] = [];
@@ -7682,6 +10469,16 @@ class DeviceUiSchemaNormalizer
                     }
                     // Command/tap target must remain expanded so the app can toggle
                     // state.getStatusResponse.*.open on each onTap (toggle:true).
+                    $apiName = trim((string) self::firstNonEmpty(
+                        isset($control['parameterName']) ? $control['parameterName'] : null,
+                        isset($control['parameter']) ? $control['parameter'] : null,
+                        isset($control['label']) ? $control['label'] : null
+                    ));
+                    if ($apiName !== '') {
+                        $node['properties']['props']['label'] = $apiName;
+                        $node['properties']['props']['title'] = $apiName;
+                    }
+                    $node['properties']['props']['buttonText'] = 'Check Status';
                     $node['properties']['props']['revealsResponse'] = true;
                     $node['properties']['props']['revealBinding'] = $props['revealBinding'] ?? null;
                     unset(
@@ -7882,6 +10679,118 @@ class DeviceUiSchemaNormalizer
         }
 
         return $cursor;
+    }
+
+    /**
+     * Hue, CCT, saturation and the hue circle send while the finger moves.
+     * Their catalog type is collapsed to "slider" before events are stored, so
+     * control.events / component.events otherwise keep only onValueCommitted.
+     * debounceMs is on the colour control only. Other sliders are untouched.
+     */
+    private static function applyColorDragSendContract(array $schema)
+    {
+        if (!isset($schema['controls']) || !is_array($schema['controls'])) {
+            return $schema;
+        }
+        foreach ($schema['controls'] as $index => $control) {
+            if (!is_array($control) || !self::controlIsColorDrag($control)) {
+                continue;
+            }
+            if (isset($control['writable']) && $control['writable'] === false) {
+                continue;
+            }
+            if (isset($control['readOnly']) && $control['readOnly'] === true) {
+                continue;
+            }
+            $binding = trim((string) (isset($control['binding']) ? $control['binding'] : ''));
+            if ($binding === '' && !empty($control['parameterKey'])) {
+                $binding = 'device.parameters.' . trim((string) $control['parameterKey']);
+            }
+            $events = isset($control['events']) && is_array($control['events']) ? $control['events'] : [];
+            $events = self::mergeColorDragEvents($events, $binding);
+            $control['events'] = $events;
+            if (!isset($control['component']) || !is_array($control['component'])) {
+                $control['component'] = [];
+            }
+            $control['component']['events'] = $events;
+            $debounce = 150;
+            if (!isset($control['interaction']) || !is_array($control['interaction'])) {
+                $control['interaction'] = [];
+            }
+            if (!isset($control['interaction']['debounceMs']) || (int) $control['interaction']['debounceMs'] <= 0) {
+                $control['interaction']['debounceMs'] = $debounce;
+            }
+            if (!isset($control['component']['interaction']) || !is_array($control['component']['interaction'])) {
+                $control['component']['interaction'] = [];
+            }
+            if (!isset($control['component']['interaction']['debounceMs']) || (int) $control['component']['interaction']['debounceMs'] <= 0) {
+                $control['component']['interaction']['debounceMs'] = $debounce;
+            }
+            $schema['controls'][$index] = $control;
+        }
+
+        return $schema;
+    }
+
+    private static function controlIsColorDrag(array $control)
+    {
+        $variant = '';
+        if (isset($control['component']['props']['variant'])) {
+            $variant = strtolower(trim((string) $control['component']['props']['variant']));
+        }
+        if (in_array($variant, ['hue', 'hue-custom', 'cct', 'saturation'], true)) {
+            return true;
+        }
+        $bits = [
+            isset($control['catalogComponentType']) ? $control['catalogComponentType'] : '',
+            isset($control['component']['catalogComponentType']) ? $control['component']['catalogComponentType'] : '',
+            isset($control['id']) ? $control['id'] : '',
+        ];
+        $hay = strtolower(str_replace(['_', '-', ' '], '', implode('', $bits)));
+        foreach (['hueslider', 'huecircle', 'cctslider', 'saturationslider'] as $needle) {
+            if (strpos($hay, $needle) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function mergeColorDragEvents(array $events, $binding)
+    {
+        $binding = trim((string) $binding);
+        $wanted = [
+            ['onChanged', 'update'],
+            ['onChanged', 'send'],
+            ['onChangeEnd', 'send'],
+            ['onValueCommitted', 'send'],
+        ];
+        $present = [];
+        foreach ($events as $event) {
+            if (!is_array($event)) {
+                continue;
+            }
+            $name = strtolower(trim((string) (isset($event['event']) ? $event['event'] : '')));
+            $type = strtolower(trim((string) (isset($event['action']['type']) ? $event['action']['type'] : '')));
+            if ($name !== '' && $type !== '') {
+                $present[$name . '|' . $type] = true;
+            }
+        }
+        foreach ($wanted as $pair) {
+            $key = strtolower($pair[0]) . '|' . $pair[1];
+            if (isset($present[$key])) {
+                continue;
+            }
+            $events[] = [
+                'event' => $pair[0],
+                'action' => [
+                    'type' => $pair[1],
+                    'binding' => $binding,
+                ],
+            ];
+        }
+
+        return array_values($events);
     }
 
     /**
@@ -8539,10 +11448,10 @@ class DeviceUiSchemaNormalizer
         if (strpos($type, 'cmd') !== false || strpos($type, 'console') !== false) {
             return 'code';
         }
-        if (strpos($type, 'enter') !== false || strpos($type, 'textfield') !== false) {
-            return 'edit';
+        if (strpos($type, 'enter') !== false || strpos($type, 'textfield') !== false || $type === 'text') {
+            return 'pencil';
         }
-        if (strpos($type, 'display') !== false || $type === 'text') {
+        if (strpos($type, 'display') !== false) {
             return 'eye';
         }
         if (strpos($type, 'text') !== false) {

@@ -71,9 +71,8 @@ class GridActivityNotifications
         foreach ($items as $index => $item) {
             unset($items[$index]['at']);
         }
-        if (!$items) {
-            $items[] = self::emptyItem('professional-message', $ssoToken);
-        }
+        // Empty inbox stays empty — do not inject the old hardcoded
+        // "Messages / No new messages" placeholder row.
         return array_values($items);
     }
 

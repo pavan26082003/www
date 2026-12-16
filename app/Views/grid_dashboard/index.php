@@ -280,6 +280,10 @@ if (is_readable($jsPath)) {
 .gd-toast.is-on{display:block}
 .gd-field{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .gd-field label{font-size:10px;font-weight:900;color:var(--gd-accent);text-transform:uppercase;letter-spacing:.05em}
+.gd-module-logo{
+  display:block;height:26px;width:auto;max-width:100%;
+  margin:0 0 6px;object-fit:contain;object-position:left center;background:transparent;
+}
 .gd-field input{
   width:100%;min-height:38px;padding:8px 10px;
   border:1px solid var(--gd-line);border-radius:10px;
@@ -302,6 +306,11 @@ if (is_readable($jsPath)) {
   font-size:11px;font-weight:800;padding:6px 8px;cursor:pointer;
 }
 .gd-phone-browser-bar button:hover{background:#cbd5e1}
+.gd-browser-logo{
+  height:18px;width:auto;max-width:84px;object-fit:contain;object-position:left center;
+  flex:0 0 auto;background:transparent;
+}
+.gd-browser-logo[hidden]{display:none!important}
 .gd-phone-browser-title{
   flex:1;min-width:0;font-size:11px;font-weight:700;color:#475569;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
@@ -509,14 +518,20 @@ if (is_readable($jsPath)) {
           <span class="gd-panel-label">Feature cards</span>
           <strong>Open URL (in phone)</strong>
           <div class="gd-field">
-            <label for="gdProfessionalSpaceUrl">Professional Space URL</label>
-            <input type="url" id="gdProfessionalSpaceUrl" placeholder="<?= htmlspecialchars(site_url('grid'), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars($proUrlValue, ENT_QUOTES, 'UTF-8') ?>" autocomplete="off" spellcheck="false">
+            <label for="gdProfessionalSpaceUrl">
+              <img class="gd-module-logo" src="https://efactor.tech/assets/images/grid-images/gridOne_logo.png" data-logo-light="https://efactor.tech/assets/images/grid-images/gridOne_logo.png" data-logo-dark="https://efactor.tech/assets/images/grid-images/gridOne_logo_dark.png" alt="">
+              Grid-one URL
+            </label>
+            <input type="url" id="gdProfessionalSpaceUrl" title="Grid-one URL" placeholder="<?= htmlspecialchars(site_url('grid'), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars($proUrlValue, ENT_QUOTES, 'UTF-8') ?>" autocomplete="off" spellcheck="false">
           </div>
           <div class="gd-field">
-            <label for="gdCircleConnectUrl">Circle Connect URL</label>
-            <input type="url" id="gdCircleConnectUrl" placeholder="<?= htmlspecialchars(site_url('grid-chat'), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars($circleUrlValue, ENT_QUOTES, 'UTF-8') ?>" autocomplete="off" spellcheck="false">
+            <label for="gdCircleConnectUrl">
+              <img class="gd-module-logo" src="https://efactor.tech/assets/images/grid-images/grid_chat_light.png" data-logo-light="https://efactor.tech/assets/images/grid-images/grid_chat_light.png" data-logo-dark="https://efactor.tech/assets/images/grid-images/grid_chat_dark.png" alt="">
+              Grid-Chat URL
+            </label>
+            <input type="url" id="gdCircleConnectUrl" title="Grid-Chat URL" placeholder="<?= htmlspecialchars(site_url('grid-chat'), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars($circleUrlValue, ENT_QUOTES, 'UTF-8') ?>" autocomplete="off" spellcheck="false">
           </div>
-          <small>Icons are built in (no image URLs). These open /grid and /grid-chat in the same app session (no second login). Click Schema Generate, then tap a card inside the phone.</small>
+          <small>Grid-one and Grid-Chat use their own icons and logos, and follow this page's light or dark theme. These open /grid and /grid-chat in the same app session (no second login). Click Schema Generate, then tap a card inside the phone.</small>
         </div>
         <div class="gd-glass" id="gdInfoPanel">
           <span class="gd-panel-label">Grid Studio</span>
@@ -558,6 +573,7 @@ if (is_readable($jsPath)) {
             <div class="gd-phone-browser" id="gdPhoneBrowser" aria-hidden="true">
               <div class="gd-phone-browser-bar">
                 <button type="button" id="gdBrowserBackBtn">&#8592; Back</button>
+                <img id="gdBrowserLogo" class="gd-browser-logo" alt="" hidden>
                 <span class="gd-phone-browser-title" id="gdBrowserTitle">Loading…</span>
               </div>
               <iframe id="gdBrowserFrame" title="In-app browser" referrerpolicy="no-referrer-when-downgrade"></iframe>
@@ -904,10 +920,11 @@ window.GRID_DASHBOARD_BOOT = {
       browser.setAttribute('aria-hidden', 'true');
     }
     if (frame) frame.src = 'about:blank';
+    applyBrowserLogo('');
     currentBrowserUrl = '';
   }
 
-  function openInPhoneBrowser(url, title) {
+  function openInPhoneBrowser(url, title, actionId) {
     url = normalizeUrl(url);
     if (!url) {
       toast('Set a URL first, then Schema Generate');
@@ -923,6 +940,7 @@ window.GRID_DASHBOARD_BOOT = {
       return;
     }
     if (titleEl) titleEl.textContent = title || url;
+    applyBrowserLogo(browserBrandKey(actionId || '', title || ''));
     browser.classList.add('is-open');
     browser.setAttribute('aria-hidden', 'false');
     frame.style.display = 'block';
@@ -932,10 +950,49 @@ window.GRID_DASHBOARD_BOOT = {
     }, 30);
   }
 
+  var MODULE_LOGOS = {
+    'grid-one': {
+      name: 'Grid-one',
+      light: 'https://efactor.tech/assets/images/grid-images/gridOne_logo.png',
+      dark: 'https://efactor.tech/assets/images/grid-images/gridOne_logo_dark.png'
+    },
+    'grid-chat': {
+      name: 'Grid-Chat',
+      light: 'https://efactor.tech/assets/images/grid-images/grid_chat_light.png',
+      dark: 'https://efactor.tech/assets/images/grid-images/grid_chat_dark.png'
+    }
+  };
+
+  function browserBrandKey(actionId, title) {
+    if (actionId === 'grid-open-professional-space' || title === 'Grid-one' || title === 'Professional Space') return 'grid-one';
+    if (actionId === 'grid-open-circle-connect' || title === 'Grid-Chat' || title === 'Circle Connect') return 'grid-chat';
+    return '';
+  }
+
+  function applyBrowserLogo(key) {
+    var logo = document.getElementById('gdBrowserLogo');
+    if (!logo) return;
+    var brand = MODULE_LOGOS[key] || null;
+    if (!brand) {
+      logo.hidden = true;
+      logo.removeAttribute('src');
+      logo.removeAttribute('data-logo-light');
+      logo.removeAttribute('data-logo-dark');
+      return;
+    }
+    var screen = document.getElementById('gdPhoneScreen');
+    var dark = screen && screen.getAttribute('data-theme') === 'dark';
+    logo.hidden = false;
+    logo.alt = brand.name;
+    logo.setAttribute('data-logo-light', brand.light);
+    logo.setAttribute('data-logo-dark', brand.dark);
+    logo.src = dark ? brand.dark : brand.light;
+  }
+
   function previewActionTitle(actionId) {
     var titles = {
-      'grid-open-professional-space': 'Professional Space',
-      'grid-open-circle-connect': 'Circle Connect',
+      'grid-open-professional-space': 'Grid-one',
+      'grid-open-circle-connect': 'Grid-Chat',
       'grid-open-find-talent': 'Find Talent',
       'grid-open-join-circles': 'Join Circles',
       'grid-see-all-exploring': 'Continue Exploring'
@@ -1142,8 +1199,8 @@ window.GRID_DASHBOARD_BOOT = {
         return;
       }
       try { sessionStorage.setItem('gdScanDone', String(Date.now())); } catch (e) {}
-      var title = /grid-chat/i.test(value) ? 'Circle Connect' : 'Professional Space';
-      openInPhoneBrowser(value, title);
+      var title = /grid-chat/i.test(value) ? 'Grid-Chat' : 'Grid-one';
+      openInPhoneBrowser(value, title, /grid-chat/i.test(value) ? 'grid-open-circle-connect' : 'grid-open-professional-space');
     });
   }
 
@@ -1224,7 +1281,7 @@ window.GRID_DASHBOARD_BOOT = {
           return;
         }
         if (url) {
-          openInPhoneBrowser(url, previewActionTitle(actionId));
+          openInPhoneBrowser(url, previewActionTitle(actionId), actionId);
           return;
         }
         if (actionId) toast('Action: ' + String(actionId).replace(/^grid-/, '').replace(/-/g, ' '));

@@ -18,10 +18,24 @@ class GridSduiSchemaBuilder
      * Grid layout contract changes. Personalized fields (avatar, QR, updates)
      * can change without a new revision.
      */
-    public const SCHEMA_REV = 'grid-logo-globe-3';
+    public const SCHEMA_REV = 'grid-shared-product-mode-2';
 
     /** Same PNG in light and dark. No separate dark globe. */
     public const ORBIT_GLOBE_IMAGE_URL = 'https://efactor.tech/assets/images/grid-orbit-globe.png';
+
+    /** Grid-Chat icon. Same asset in light and dark. */
+    public const CIRCLE_CONNECT_ICON_URL = 'https://efactor.tech/assets/images/grid-images/circle-connect-message-source.png';
+
+    public const GRID_ONE_TITLE = 'Grid-one';
+    public const GRID_CHAT_TITLE = 'Grid-Chat';
+
+    public const GRID_ONE_ICON_LIGHT = 'https://efactor.tech/assets/images/grid-images/grid_pro_icon.png';
+    public const GRID_ONE_ICON_DARK = 'https://efactor.tech/assets/images/grid-images/grid_pro_icon_dark.png';
+    public const GRID_ONE_LOGO_LIGHT = 'https://efactor.tech/assets/images/grid-images/gridOne_logo.png';
+    public const GRID_ONE_LOGO_DARK = 'https://efactor.tech/assets/images/grid-images/gridOne_logo_dark.png';
+
+    public const GRID_CHAT_LOGO_LIGHT = 'https://efactor.tech/assets/images/grid-images/grid_chat_light.png';
+    public const GRID_CHAT_LOGO_DARK = 'https://efactor.tech/assets/images/grid-images/grid_chat_dark.png';
 
     /** Public asset used above Circle Connect in the Grid preview / SDUI. */
     public const ORBIT_GLOBE_ASSET = 'assets/grid-orbit-globe.svg';
@@ -681,12 +695,15 @@ class GridSduiSchemaBuilder
             'featureCards' => array(
                 array(
                     'id' => 'professional-space',
-                    'title' => 'Professional Space',
+                    'title' => self::GRID_ONE_TITLE,
                     'subtitle' => 'Discover people, opportunities and grow your career.',
                     'iconToken' => 'user',
                     'ctaLabel' => 'Explore Now',
-                    'image' => '',
-                    'imageUrl' => '',
+                    'image' => self::GRID_ONE_ICON_LIGHT,
+                    'imageUrl' => self::GRID_ONE_ICON_LIGHT,
+                    'imageUrlDark' => self::GRID_ONE_ICON_DARK,
+                    'logoUrl' => self::GRID_ONE_LOGO_LIGHT,
+                    'logoUrlDark' => self::GRID_ONE_LOGO_DARK,
                     'url' => '',
                     'route' => '',
                     'color' => '#5b6cff',
@@ -697,18 +714,21 @@ class GridSduiSchemaBuilder
                 ),
                 array(
                     'id' => 'circle-connect',
-                    'title' => 'Circle Connect',
+                    'title' => self::GRID_CHAT_TITLE,
                     'subtitle' => 'Meaningful conversations. Stronger circles.',
                     'iconToken' => 'users',
                     'ctaLabel' => 'Explore Now',
-                    'image' => '',
-                    'imageUrl' => '',
+                    'image' => self::CIRCLE_CONNECT_ICON_URL,
+                    'imageUrl' => self::CIRCLE_CONNECT_ICON_URL,
+                    'imageUrlDark' => self::CIRCLE_CONNECT_ICON_URL,
+                    'logoUrl' => self::GRID_CHAT_LOGO_LIGHT,
+                    'logoUrlDark' => self::GRID_CHAT_LOGO_DARK,
                     'url' => '',
                     'route' => '',
-                    'color' => '#ea580c',
-                    'gradientStart' => '#ffe0cc',
-                    'gradientEnd' => '#f4b496',
-                    'textColor' => '#9a3412',
+                    'color' => '#0d9488',
+                    'gradientStart' => '#ccfbf1',
+                    'gradientEnd' => '#99f6e4',
+                    'textColor' => '#115e59',
                     'actionId' => 'grid-open-circle-connect',
                     // Same asset URL — clients may render above this card.
                     'orbitGlobeUrl' => self::orbitGlobeAssetUrl(),
@@ -718,12 +738,12 @@ class GridSduiSchemaBuilder
             'stats' => array(),
             'shareQr' => array(
                 'title' => 'Share Profile QR',
-                'subtitle' => 'Share your professional or circle profile with anyone.',
+                'subtitle' => 'Share your Grid-one or Grid-Chat profile with anyone.',
                 'iconToken' => 'qrcode',
                 'selectedMode' => 'professional',
                 'modes' => array(
-                    array('id' => 'professional', 'label' => 'Professional', 'iconToken' => 'user'),
-                    array('id' => 'circle', 'label' => 'Circle', 'iconToken' => 'users'),
+                    array('id' => 'professional', 'label' => self::GRID_ONE_TITLE, 'iconToken' => 'user'),
+                    array('id' => 'circle', 'label' => self::GRID_CHAT_TITLE, 'iconToken' => 'users'),
                 ),
                 'qrCaption' => 'Scan to connect',
                 'qrPayload' => '',
@@ -910,8 +930,61 @@ class GridSduiSchemaBuilder
     }
 
     /**
+     * Display brand for Grid-one (professional-space) and Grid-Chat (circle-connect).
+     * Ids stay the same. Empty when $id is neither product.
+     *
+     * @return array{title:string,iconUrl:string,iconUrlDark:string,logoUrl:string,logoUrlDark:string}
+     */
+    private static function productBrand(string $id): array
+    {
+        if ($id === 'professional-space' || $id === 'professional') {
+            return array(
+                'title' => self::GRID_ONE_TITLE,
+                'iconUrl' => self::GRID_ONE_ICON_LIGHT,
+                'iconUrlDark' => self::GRID_ONE_ICON_DARK,
+                'logoUrl' => self::GRID_ONE_LOGO_LIGHT,
+                'logoUrlDark' => self::GRID_ONE_LOGO_DARK,
+            );
+        }
+        if ($id === 'circle-connect' || $id === 'circle') {
+            return array(
+                'title' => self::GRID_CHAT_TITLE,
+                'iconUrl' => self::CIRCLE_CONNECT_ICON_URL,
+                'iconUrlDark' => self::CIRCLE_CONNECT_ICON_URL,
+                'logoUrl' => self::GRID_CHAT_LOGO_LIGHT,
+                'logoUrlDark' => self::GRID_CHAT_LOGO_DARK,
+            );
+        }
+        return array();
+    }
+
+    /**
+     * One product-mode chip for the shared Grid-one / Grid-Chat switcher.
+     * Includes logos so web and app can render the same wordmarks.
+     */
+    private static function productModeItem(string $id, bool $selected, string $actionId = 'grid-select-qr-mode'): array
+    {
+        $id = ($id === 'circle' || $id === 'circle-connect') ? 'circle' : 'professional';
+        $brand = self::productBrand($id);
+        $iconFallback = ($id === 'circle') ? 'users' : 'user';
+        return array(
+            'id' => $id,
+            'label' => $brand !== array() ? $brand['title'] : ($id === 'circle' ? self::GRID_CHAT_TITLE : self::GRID_ONE_TITLE),
+            'iconToken' => self::knownIconToken($iconFallback, $iconFallback),
+            'selected' => $selected,
+            'actionId' => $actionId,
+            'useLogo' => true,
+            'showLabel' => false,
+            'iconUrl' => $brand['iconUrl'] ?? '',
+            'iconUrlDark' => $brand['iconUrlDark'] ?? '',
+            'logoUrl' => $brand['logoUrl'] ?? '',
+            'logoUrlDark' => $brand['logoUrlDark'] ?? '',
+        );
+    }
+
+    /**
      * Merge saved feature cards onto defaults by id so open-URLs persist.
-     * Icons always come from iconToken (no remote image URLs).
+     * Grid-one and Grid-Chat keep their display names and theme image URLs.
      */
     private static function mergeFeatureCardsById(array $defaults, array $override): array
     {
@@ -949,11 +1022,12 @@ class GridSduiSchemaBuilder
 
     /**
      * Soft pastel cards (icon chip, title, subtitle, arrow).
-     * Migrates Windows Start tiles; never uses image URLs for icons.
+     * Grid-one and Grid-Chat use fixed light/dark icon and logo URLs.
      */
     private static function normalizeSoftCard(array $card): array
     {
         $id = (string) ($card['id'] ?? '');
+        $brand = self::productBrand($id);
 
         if ($id === 'professional-space') {
             $card['color'] = '#5b6cff';
@@ -963,19 +1037,29 @@ class GridSduiSchemaBuilder
             if (trim((string) ($card['iconToken'] ?? '')) === '') {
                 $card['iconToken'] = 'user';
             }
-        }
-        if ($id === 'circle-connect') {
-            $card['color'] = '#ea580c';
-            $card['gradientStart'] = '#ffe0cc';
-            $card['gradientEnd'] = '#f4b496';
-            $card['textColor'] = '#9a3412';
+        } elseif ($id === 'circle-connect') {
+            // Match the teal Grid-Chat mark (not the old orange palette).
+            $card['color'] = '#0d9488';
+            $card['gradientStart'] = '#ccfbf1';
+            $card['gradientEnd'] = '#99f6e4';
+            $card['textColor'] = '#115e59';
             if (trim((string) ($card['iconToken'] ?? '')) === '') {
                 $card['iconToken'] = 'users';
             }
+        } elseif ($brand === array()) {
+            $card['image'] = '';
+            $card['imageUrl'] = '';
         }
 
-        $card['image'] = '';
-        $card['imageUrl'] = '';
+        if ($brand !== array()) {
+            $card['title'] = $brand['title'];
+            $card['image'] = $brand['iconUrl'];
+            $card['imageUrl'] = $brand['iconUrl'];
+            $card['imageUrlDark'] = $brand['iconUrlDark'];
+            $card['logoUrl'] = $brand['logoUrl'];
+            $card['logoUrlDark'] = $brand['logoUrlDark'];
+        }
+
         $url = trim((string) ($card['url'] ?? $card['route'] ?? ''));
         $card['url'] = $url;
         $card['route'] = $url;
@@ -1016,8 +1100,10 @@ class GridSduiSchemaBuilder
                 // "Explore Now" call-to-action shown at the bottom of each card.
                 'ctaLabel' => (string) ($card['ctaLabel'] ?? 'Explore Now'),
                 'ctaIconToken' => 'chevron-right',
-                'image' => null,
-                'imageUrl' => null,
+                'image' => trim((string) ($card['image'] ?? '')) !== '' ? trim((string) $card['image']) : null,
+                'imageUrl' => trim((string) ($card['imageUrl'] ?? $card['image'] ?? '')) !== ''
+                    ? trim((string) ($card['imageUrl'] ?? $card['image']))
+                    : null,
                 'color' => $tileColor,
                 'gradientStart' => (string) ($card['gradientStart'] ?? $tileColor),
                 'gradientEnd' => (string) ($card['gradientEnd'] ?? $tileColor),
@@ -1063,7 +1149,8 @@ class GridSduiSchemaBuilder
                     'titleColor' => '#f8fafc',
                     'subtitleColor' => '#cbd5e1',
                     'textColor' => '#f8fafc',
-                    'ctaColor' => '#c4b5fd',
+                    // Light tint of the card accent so dark CTAs stay on-brand.
+                    'ctaColor' => self::mixHex($tileColor, '#ffffff', 0.42),
                     'actionArrowPosition' => 'topRight',
                     'ctaPosition' => 'bottom',
                     'showCta' => true,
@@ -1100,6 +1187,28 @@ class GridSduiSchemaBuilder
                     'minWidth' => 0,
                 ),
             );
+            $brand = self::productBrand((string) ($card['id'] ?? ''));
+            if ($brand !== array()) {
+                $iconLight = trim((string) ($brand['iconUrl'] ?? ''));
+                $iconDark = trim((string) ($brand['iconUrlDark'] ?? ''));
+                if ($iconDark === '') {
+                    $iconDark = $iconLight;
+                }
+                $featureComp['title'] = $brand['title'];
+                // Keep iconToken key; clear glyph so clients prefer imageUrl / iconUrl PNGs.
+                $featureComp['iconToken'] = '';
+                $featureComp['image'] = $iconLight !== '' ? $iconLight : null;
+                $featureComp['imageUrl'] = $iconLight !== '' ? $iconLight : null;
+                $featureComp['imageUrlDark'] = $iconDark !== '' ? $iconDark : null;
+                $featureComp['logoUrl'] = $brand['logoUrl'];
+                $featureComp['logoUrlDark'] = $brand['logoUrlDark'];
+                // Existing appearance keys only — light/dark icon URLs from productBrand.
+                $featureComp['appearance']['iconUrl'] = $iconLight;
+                $featureComp['appearance']['logoUrl'] = $brand['logoUrl'];
+                $featureComp['appearanceDark']['iconUrl'] = $iconDark;
+                $featureComp['appearanceDark']['imageUrl'] = $iconDark;
+                $featureComp['appearanceDark']['logoUrl'] = $brand['logoUrlDark'];
+            }
             // Optional: clients render this decorative SVG above the Circle Connect card.
             if ((string) ($card['id'] ?? '') === 'circle-connect') {
                 $globe = trim((string) ($card['orbitGlobeUrl'] ?? $content['orbitGlobeUrl'] ?? ''));
@@ -1115,11 +1224,26 @@ class GridSduiSchemaBuilder
         }
 
         $exploreChildIds = array();
+        $emptyPlaceholders = array(
+            'professional-message' => true,
+            'professional-call' => true,
+            'circle-message' => true,
+            'circle-call' => true,
+        );
         foreach ($exploreItems as $index => $item) {
             if (!is_array($item)) {
                 continue;
             }
-            $id = 'grid-explore-' . (string) ($item['id'] ?? $index);
+            $rawExploreId = (string) ($item['id'] ?? $index);
+            // Never publish the legacy hardcoded empty inbox rows.
+            if ($rawExploreId !== '' && isset($emptyPlaceholders[$rawExploreId])) {
+                continue;
+            }
+            $previewCheck = strtolower((string) ($item['preview'] ?? $item['subtitle'] ?? ''));
+            if (strpos($previewCheck, 'no new messages') !== false || strpos($previewCheck, 'no new calls') !== false) {
+                continue;
+            }
+            $id = 'grid-explore-' . $rawExploreId;
             $exploreChildIds[] = $id;
             $itemUrl = trim((string) ($item['url'] ?? $item['route'] ?? ''));
             $initials = (string) ($item['initials'] ?? '');
@@ -1186,7 +1310,7 @@ class GridSduiSchemaBuilder
                 'time' => $time,
                 'trailing' => $time !== '' ? array('label' => $time, 'color' => '#94a3b8') : null,
                 'initials' => $initials,
-                'space' => (string) ($item['space'] ?? ''),
+                'space' => ((string) ($item['space'] ?? '') === 'circle') ? 'circle' : 'professional',
                 'preview' => $previewText,
                 'unread' => !empty($item['unread']),
                 'backgroundColor' => $tint,
@@ -1299,9 +1423,13 @@ class GridSduiSchemaBuilder
             'children' => array(
                 'grid-page-header',
                 'grid-feature-row',
+                'grid-product-toggle',
                 'grid-share-qr',
                 'grid-explore-section',
             ),
+            // One Grid-one / Grid-Chat choice drives Share QR + Updates on web and app.
+            'sharedProductMode' => true,
+            'sharedProductToggleId' => 'grid-product-toggle',
         );
 
         $avatarInitial = (string) ($header['avatarInitial'] ?? 'S');
@@ -1653,31 +1781,76 @@ class GridSduiSchemaBuilder
         $qrImageUrl = (string) ($shareQr['qrImageUrl'] ?? '');
         $qrImageUrlTemplate = (string) ($shareQr['qrImageUrlTemplate'] ?? self::qrImageUrlTemplate());
         $qrImageUrlsByMode = is_array($shareQr['qrImageUrlsByMode'] ?? null) ? $shareQr['qrImageUrlsByMode'] : array();
-        $modeItems = array();
-        $modes = is_array($shareQr['modes'] ?? null) ? $shareQr['modes'] : array();
-        foreach ($modes as $mode) {
-            if (!is_array($mode)) {
-                continue;
-            }
-            $modeId = (string) ($mode['id'] ?? '');
-            $modeIconFallback = ($modeId === 'circle') ? 'users' : 'user';
-            $modeItems[] = array(
-                'id' => $modeId,
-                'label' => (string) ($mode['label'] ?? $modeId),
-                'iconToken' => self::knownIconToken($mode['iconToken'] ?? $modeIconFallback, $modeIconFallback),
-                'selected' => $modeId !== '' && $modeId === $selectedMode,
-                'actionId' => (string) ($shareQr['selectModeActionId'] ?? 'grid-select-qr-mode'),
-            );
-        }
+        $selectModeActionId = (string) ($shareQr['selectModeActionId'] ?? 'grid-select-qr-mode');
+        $modeItems = array(
+            self::productModeItem('professional', $selectedMode === 'professional', $selectModeActionId),
+            self::productModeItem('circle', $selectedMode === 'circle', $selectModeActionId),
+        );
 
+        // Shared switcher: same modes/logos for web + app. Placement is above Share QR
+        // and Updates so both surfaces follow one Grid-one / Grid-Chat choice.
+        $components['grid-product-toggle'] = array(
+            'id' => 'grid-product-toggle',
+            'type' => 'productModeSwitcher',
+            'style' => 'logoPills',
+            'selectedMode' => $selectedMode,
+            'modes' => $modeItems,
+            'controls' => array('grid-share-qr', 'grid-explore-section'),
+            'syncShareQr' => true,
+            'syncUpdatesFilter' => true,
+            'actionId' => $selectModeActionId,
+            'layout' => array(
+                'width' => 'fill',
+                'maxWidth' => '100%',
+                'minHeight' => 52,
+                'gap' => 4,
+                'padding' => 4,
+            ),
+            'appearance' => array(
+                'backgroundColor' => '#eef2f7',
+                'borderRadius' => 999,
+                'selectedBackground' => '#7c3aed',
+                'selectedBackgroundGradient' => array('start' => '#7c3aed', 'end' => '#6366f1'),
+                'selectedColor' => '#ffffff',
+                'color' => '#334155',
+                'useLogo' => true,
+                'showLabel' => false,
+                'logoHeight' => 20,
+            ),
+            'appearanceDark' => array(
+                'backgroundColor' => '#151b2b',
+                'borderColor' => '#2a3344',
+                'borderRadius' => 999,
+                'selectedBackground' => '#8b5cf6',
+                'selectedBackgroundGradient' => array('start' => '#7c3aed', 'end' => '#6366f1'),
+                'selectedColor' => '#ffffff',
+                'color' => '#94a3b8',
+                'useLogo' => true,
+                'showLabel' => false,
+                'logoHeight' => 20,
+            ),
+        );
+
+        $shareSubtitle = trim((string) ($shareQr['subtitle'] ?? ''));
+        if (
+            $shareSubtitle === ''
+            || strcasecmp($shareSubtitle, 'Share your professional or circle profile with anyone.') === 0
+            || strcasecmp($shareSubtitle, 'Share your Grid-one or Grid-Chat profile with anyone.') === 0
+        ) {
+            $shareSubtitle = 'Share your ' . ($selectedMode === 'circle' ? self::GRID_CHAT_TITLE : self::GRID_ONE_TITLE) . ' profile with anyone.';
+        }
         $components['grid-share-qr'] = array(
             'id' => 'grid-share-qr',
             'type' => 'shareQrCard',
             'title' => (string) ($shareQr['title'] ?? 'Share Profile QR'),
-            'subtitle' => (string) ($shareQr['subtitle'] ?? 'Share your professional or circle profile with anyone.'),
+            'subtitle' => $shareSubtitle,
             'iconToken' => self::knownIconToken($shareQr['iconToken'] ?? 'qrcode', 'qrcode'),
             'selectedMode' => $selectedMode,
+            // Mode data kept for QR switching only. Do NOT render a second pill row here.
             'modes' => $modeItems,
+            'showModes' => false,
+            'sharedProductToggleId' => 'grid-product-toggle',
+            'followSharedProductMode' => true,
             'qrCaption' => (string) ($shareQr['qrCaption'] ?? 'Scan to connect'),
             'qrPayload' => $qrPayload,
             // Client-side QR fallback (same value as qrPayload).
@@ -1723,6 +1896,10 @@ class GridSduiSchemaBuilder
                 'modeChipColor' => '#94a3b8',
                 'modeChipSelectedBackground' => '#8b5cf6',
                 'modeChipSelectedColor' => '#ffffff',
+                'useLogo' => true,
+                'showLabel' => false,
+                'modesPlacement' => 'none',
+                'showModes' => false,
             ),
             'appearance' => array(
                 'backgroundColor' => '#ffffff',
@@ -1750,43 +1927,16 @@ class GridSduiSchemaBuilder
                 'modeChipColor' => '#334155',
                 'modeChipSelectedBackground' => '#7c3aed',
                 'modeChipSelectedColor' => '#ffffff',
-                // Web places Professional / Circle under the QR row.
-                'modesPlacement' => 'bottom',
+                'useLogo' => true,
+                'showLabel' => false,
+                'modesPlacement' => 'none',
+                'showModes' => false,
             ),
-            'modesPlacement' => 'bottom',
+            'modesPlacement' => 'none',
+            'showModes' => false,
         );
 
-        $filters = is_array($exploring['filters'] ?? null) ? $exploring['filters'] : array();
-        if ($filters === array()) {
-            $filters = array(
-                array('id' => 'professional', 'label' => 'Professional', 'iconToken' => 'briefcase', 'selected' => true),
-                array('id' => 'circle', 'label' => 'Chat', 'iconToken' => 'message', 'selected' => false),
-            );
-        }
-        $filterModes = array();
-        foreach ($filters as $fi => $filter) {
-            if (!is_array($filter)) {
-                continue;
-            }
-            $filterId = (string) ($filter['id'] ?? '');
-            // Normalize legacy "All / Circle Connect" labels without changing ids.
-            if ($filterId === 'circle' && strcasecmp((string) ($filter['label'] ?? ''), 'Circle Connect') === 0) {
-                $filters[$fi]['label'] = 'Chat';
-                $filter['label'] = 'Chat';
-            }
-            if (empty($filter['iconToken'])) {
-                $filters[$fi]['iconToken'] = ($filterId === 'circle') ? 'message' : 'briefcase';
-                $filter['iconToken'] = $filters[$fi]['iconToken'];
-            }
-            $filterLabel = (string) ($filter['label'] ?? '');
-            $filterModes[] = array(
-                'id' => $filterId,
-                'label' => $filterLabel,
-                'iconToken' => self::knownIconToken($filter['iconToken'] ?? (($filterId === 'circle') ? 'message' : 'briefcase'), 'message'),
-                'selected' => !empty($filter['selected']),
-                'count' => isset($filter['count']) ? (int) $filter['count'] : null,
-            );
-        }
+        // Previous Updates filter pills are removed. Filtering follows shared product mode.
         $components['grid-explore-section'] = array(
             'id' => 'grid-explore-section',
             'type' => 'section',
@@ -1798,8 +1948,13 @@ class GridSduiSchemaBuilder
                 'backgroundColor' => '#dcfce7',
                 'color' => '#16a34a',
             ),
-            'filters' => $filters,
-            'modes' => $filterModes,
+            'filters' => array(),
+            'modes' => array(),
+            'showFilters' => false,
+            'filtersPlacement' => 'none',
+            'selectedFilter' => $selectedMode,
+            'sharedProductToggleId' => 'grid-product-toggle',
+            'followSharedProductMode' => true,
             'trailing' => array(
                 'label' => (string) ($exploring['seeAllLabel'] ?? 'View All'),
                 'actionId' => (string) ($exploring['seeAllActionId'] ?? 'grid-see-all-exploring'),
@@ -1821,6 +1976,10 @@ class GridSduiSchemaBuilder
                 'unreadDotColor' => '#60a5fa',
                 'footerBackgroundColor' => '#1e1b3a',
                 'footerColor' => '#c4b5fd',
+                'showFilters' => false,
+                'filtersPlacement' => 'none',
+                'useLogo' => true,
+                'showLabel' => false,
             ),
             'appearance' => array(
                 'backgroundColor' => '#ffffff',
@@ -1836,6 +1995,10 @@ class GridSduiSchemaBuilder
                 'unreadDotColor' => '#3b82f6',
                 'footerBackgroundColor' => '#eef2ff',
                 'footerColor' => '#6d28d9',
+                'showFilters' => false,
+                'filtersPlacement' => 'none',
+                'useLogo' => true,
+                'showLabel' => false,
             ),
             'children' => array('grid-explore-row'),
         );
@@ -2133,13 +2296,24 @@ class GridSduiSchemaBuilder
             'grid-open-find-talent' => $findTalentAction,
             'grid-open-join-circles' => $joinCirclesAction,
             'grid-see-all-exploring' => $seeAllAction,
-            'grid-select-qr-mode' => array('type' => 'host-action', 'actionId' => 'select-grid-qr-mode'),
+            // Selecting Grid-one / Grid-Chat updates Share QR and Updates together.
+            'grid-select-qr-mode' => array(
+                'type' => 'host-action',
+                'actionId' => 'select-grid-qr-mode',
+                'sharedProductMode' => true,
+                'syncShareQr' => true,
+                'syncUpdatesFilter' => true,
+                'productToggleId' => 'grid-product-toggle',
+                'shareQrId' => 'grid-share-qr',
+                'updatesSectionId' => 'grid-explore-section',
+            ),
         ) + $notificationActions;
     }
 
     /**
-     * Apply studio open-URL inputs onto Professional Space / Circle Connect.
-     * Image URL arguments are ignored — icons always come from iconToken.
+     * Apply studio open-URL inputs onto Grid-one / Grid-Chat.
+     * Brand images stay on the fixed light/dark assets. Image arguments are
+     * kept so existing callers do not change, and are not used as overrides.
      */
     public static function applyFeatureCardUrls(
         array $content,
@@ -2148,6 +2322,7 @@ class GridSduiSchemaBuilder
         string $professionalSpaceImage = '',
         string $circleConnectImage = ''
     ): array {
+        unset($professionalSpaceImage, $circleConnectImage);
         $content = self::mergeContent($content);
         $cards = is_array($content['featureCards'] ?? null) ? $content['featureCards'] : array();
         foreach ($cards as $i => $card) {
@@ -2159,16 +2334,12 @@ class GridSduiSchemaBuilder
                 $url = trim($professionalSpaceUrl);
                 $cards[$i]['url'] = $url;
                 $cards[$i]['route'] = $url;
-                $cards[$i]['image'] = '';
-                $cards[$i]['imageUrl'] = '';
                 $cards[$i] = self::normalizeSoftCard($cards[$i]);
             }
             if ($id === 'circle-connect') {
                 $url = trim($circleConnectUrl);
                 $cards[$i]['url'] = $url;
                 $cards[$i]['route'] = $url;
-                $cards[$i]['image'] = '';
-                $cards[$i]['imageUrl'] = '';
                 $cards[$i] = self::normalizeSoftCard($cards[$i]);
             }
         }
@@ -2268,8 +2439,19 @@ class GridSduiSchemaBuilder
         $unread = 0;
         $professionalCount = 0;
         $circleCount = 0;
+        $emptyPlaceholders = array(
+            'professional-message' => true,
+            'professional-call' => true,
+            'circle-message' => true,
+            'circle-call' => true,
+        );
         foreach ($items as $item) {
-            if (!is_array($item) || (string) ($item['id'] ?? '') === 'professional-message') {
+            if (!is_array($item)) {
+                continue;
+            }
+            $itemId = (string) ($item['id'] ?? '');
+            // Ignore legacy empty-state placeholders if any remain in saved feeds.
+            if ($itemId !== '' && isset($emptyPlaceholders[$itemId])) {
                 continue;
             }
             if (!empty($item['unread'])) {
@@ -2281,25 +2463,24 @@ class GridSduiSchemaBuilder
                 $professionalCount++;
             }
         }
+        // Drop legacy empty placeholders from the feed itself.
+        $items = array_values(array_filter($items, function ($item) use ($emptyPlaceholders) {
+            if (!is_array($item)) {
+                return false;
+            }
+            $itemId = (string) ($item['id'] ?? '');
+            return $itemId === '' || !isset($emptyPlaceholders[$itemId]);
+        }));
         $content['exploring']['badge'] = $unread > 0 ? ($unread . ' new') : '';
-        // Professional = Professional Space notifications; Chat = Grid Chat / Circle.
-        // Keep filter ids aligned with item.space (professional | circle).
-        $content['exploring']['filters'] = array(
-            array(
-                'id' => 'professional',
-                'label' => 'Professional',
-                'iconToken' => 'briefcase',
-                'count' => $professionalCount,
-                'selected' => true,
-            ),
-            array(
-                'id' => 'circle',
-                'label' => 'Chat',
-                'iconToken' => 'message',
-                'count' => $circleCount,
-                'selected' => false,
-            ),
+        // Updates filter pills removed. Counts stay available for clients that need them.
+        // Active space follows shared product mode (professional | circle).
+        $content['exploring']['filters'] = array();
+        $content['exploring']['filterCounts'] = array(
+            'professional' => $professionalCount,
+            'circle' => $circleCount,
         );
+        $content['exploring']['selectedFilter'] = 'professional';
+        $content['exploring']['followSharedProductMode'] = true;
         foreach ($items as $index => $item) {
             if (!is_array($item)) {
                 continue;

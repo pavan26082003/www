@@ -32,6 +32,129 @@
     return runtimeConfig;
   }
 
+
+  var EMPTY_UPDATE_IDS = {
+    'professional-message': true,
+    'professional-call': true,
+    'circle-message': true,
+    'circle-call': true
+  };
+
+  function normalizeUpdateSpace(space, rawId, actionId) {
+    var s = String(space || '').toLowerCase().trim();
+    if (s === 'circle' || s === 'chat') return 'circle';
+    if (s === 'professional') return 'professional';
+    var id = String(rawId || '').toLowerCase().replace(/^grid-explore-/, '');
+    var act = String(actionId || '').toLowerCase();
+    if (id.indexOf('circle-') === 0 || id.indexOf('circle') === 0 || act.indexOf('circle') !== -1) {
+      return 'circle';
+    }
+    return 'professional';
+  }
+
+  function activeUpdatesFilter(root) {
+    var active = root && root.querySelector('[data-recent-filter].is-active');
+    var filter = (active && active.getAttribute('data-recent-filter')) || 'professional';
+    return filter === 'circle' ? 'circle' : 'professional';
+  }
+
+  function clearedUpdatesKey(space) {
+    return 'grid.updates.cleared.' + (runtimeConfig.userId || 0) + '.' + normalizeUpdateSpace(space);
+  }
+
+  function readClearedUpdateIds(space) {
+    try {
+      var raw = localStorage.getItem(clearedUpdatesKey(space));
+      var parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function rememberClearedUpdateIds(space, ids) {
+    var map = {};
+    readClearedUpdateIds(space).forEach(function (id) { if (id) map[id] = true; });
+    (ids || []).forEach(function (id) {
+      id = String(id || '').replace(/^grid-explore-/, '');
+      if (id) map[id] = true;
+    });
+    try {
+      localStorage.setItem(clearedUpdatesKey(space), JSON.stringify(Object.keys(map)));
+    } catch (e) {}
+  }
+
+  function isClearedUpdateId(clearedMap, rawId) {
+    var id = String(rawId || '').replace(/^grid-explore-/, '');
+    if (!id) return false;
+    return !!(clearedMap[id] || clearedMap['grid-explore-' + id]);
+  }
+
+  function isEmptyPlaceholderUpdate(item, rawId) {
+    var id = String(rawId || (item && item.id) || '').replace(/^grid-explore-/, '');
+    if (EMPTY_UPDATE_IDS[id]) return true;
+    var preview = String((item && (item.preview || item.subtitle)) || '').toLowerCase();
+    var title = String((item && item.title) || '').toLowerCase();
+    if ((title === 'messages' || title === 'calls')
+      && (preview.indexOf('no new messages') !== -1 || preview.indexOf('no new calls') !== -1)) {
+      return true;
+    }
+    return false;
+  }
+
+  function syncUpdatesEmptyState(root) {
+    if (!root) return;
+    var list = root.querySelector('.ahp-gn-explore-row');
+    if (!list) return;
+    var filter = activeUpdatesFilter(root);
+    var visible = 0;
+    root.querySelectorAll('.ahp-gn-activity').forEach(function (row) {
+      if (row.hidden) return;
+      var space = normalizeUpdateSpace(
+        row.getAttribute('data-space'),
+        row.getAttribute('data-item-id'),
+        row.getAttribute('data-action')
+      );
+      if (space === filter) visible += 1;
+    });
+    var empty = list.querySelector('.ahp-gn-updates-empty');
+    if (visible > 0) {
+      if (empty) empty.remove();
+      return;
+    }
+    if (!empty) {
+      empty = document.createElement('p');
+      empty.className = 'ahp-gn-updates-empty';
+      list.appendChild(empty);
+    }
+    empty.textContent = filter === 'circle' ? 'No Grid-Chat updates' : 'No Grid-one updates';
+  }
+
+  /** One shared Grid-one / Grid-Chat choice drives Share QR + Updates. */
+  function setSharedProductMode(root, mode) {
+    if (!root) return;
+    mode = mode === 'circle' ? 'circle' : 'professional';
+    var label = mode === 'circle' ? 'Grid-Chat' : 'Grid-one';
+    root.querySelectorAll('.ahp-gn-product-toggle [data-mode]').forEach(function (el) {
+      el.classList.toggle('is-active', el.getAttribute('data-mode') === mode);
+    });
+    var frame = root.querySelector('.ahp-gn-qr-frame');
+    var img = frame ? frame.querySelector('img') : null;
+    var nextSrc = frame ? (frame.getAttribute('data-qr-' + mode) || '') : '';
+    if (img && nextSrc) img.src = nextSrc;
+    var sub = root.querySelector('.ahp-gn-qr-text small[data-share-sub]');
+    if (sub) sub.textContent = 'Share your ' + label + ' profile with anyone.';
+    root.querySelectorAll('.ahp-gn-activity').forEach(function (row) {
+      var space = normalizeUpdateSpace(
+        row.getAttribute('data-space'),
+        row.getAttribute('data-item-id'),
+        row.getAttribute('data-action')
+      );
+      row.hidden = space !== mode;
+    });
+    syncUpdatesEmptyState(root);
+  }
+
   function iconClass(token) {
     var map = {
       user: 'fa-user',
@@ -123,7 +246,84 @@
     return {};
   }
 
-  function renderFromSchema(schema, content) {
+  var PRODUCT_BRAND = {
+    'professional-space': {
+      title: 'Grid-one',
+      iconLight: 'https://efactor.tech/assets/images/grid-images/grid_pro_icon.png',
+      iconDark: 'https://efactor.tech/assets/images/grid-images/grid_pro_icon_dark.png',
+      logoLight: 'https://efactor.tech/assets/images/grid-images/gridOne_logo.png',
+      logoDark: 'https://efactor.tech/assets/images/grid-images/gridOne_logo_dark.png'
+    },
+    'circle-connect': {
+      title: 'Grid-Chat',
+      iconLight: 'https://efactor.tech/assets/images/grid-images/circle-connect-message-source.png',
+      iconDark: 'https://efactor.tech/assets/images/grid-images/circle-connect-message-source.png',
+      logoLight: 'https://efactor.tech/assets/images/grid-images/grid_chat_light.png',
+      logoDark: 'https://efactor.tech/assets/images/grid-images/grid_chat_dark.png'
+    }
+  };
+
+  function productBrand(id) {
+    if (id === 'professional' || id === 'professional-space') return PRODUCT_BRAND['professional-space'];
+    if (id === 'circle' || id === 'circle-connect') return PRODUCT_BRAND['circle-connect'];
+    return null;
+  }
+
+  function productTitle(id, raw) {
+    var brand = productBrand(id);
+    var title = String(raw || '').trim();
+    if (!brand) return title;
+    if (!title || title === 'Professional Space' || title === 'Circle Connect'
+      || title === 'Professional' || title === 'Circle' || title === 'Chat') {
+      return brand.title;
+    }
+    return title;
+  }
+
+  function pillLogoHtml(brandOrItem) {
+    if (!brandOrItem) return '';
+    var light = String(brandOrItem.logoLight || brandOrItem.logoUrl || '').trim();
+    var dark = String(brandOrItem.logoDark || brandOrItem.logoUrlDark || light).trim();
+    if (!light) return '';
+    return '<span class="ahp-gn-pill-logos">'
+      + '<img class="ahp-gn-pill-logo is-for-light" src="' + esc(light) + '" alt="" draggable="false">'
+      + '<img class="ahp-gn-pill-logo is-for-dark" src="' + esc(dark) + '" alt="" draggable="false">'
+      + '</span>';
+  }
+
+  function themedImg(lightUrl, darkUrl, theme, alt, className) {
+    var light = String(lightUrl || '').trim();
+    var dark = String(darkUrl || light).trim();
+    var src = theme === 'dark' ? dark : light;
+    if (!src) return '';
+    return '<img' + (className ? ' class="' + className + '"' : '')
+      + ' src="' + esc(src) + '" alt="' + esc(alt || '') + '"'
+      + ' data-logo-light="' + esc(light) + '" data-logo-dark="' + esc(dark) + '"'
+      + ' draggable="false">';
+  }
+
+  function brandFromCard(card, contentCard) {
+    var id = String((contentCard && contentCard.id) || '').trim();
+    if (!id) id = String((card && card.id) || '').replace(/^grid-feature-/, '');
+    var brand = productBrand(id);
+    if (!brand) return null;
+    function pick(key, fallback) {
+      var fromCard = card && card[key] ? String(card[key]).trim() : '';
+      var fromContent = contentCard && contentCard[key] ? String(contentCard[key]).trim() : '';
+      return fromCard || fromContent || fallback || '';
+    }
+    return {
+      id: id,
+      title: brand.title,
+      iconLight: pick('imageUrl', brand.iconLight) || pick('image', brand.iconLight),
+      iconDark: pick('imageUrlDark', brand.iconDark),
+      logoLight: pick('logoUrl', brand.logoLight),
+      logoDark: pick('logoUrlDark', brand.logoDark)
+    };
+  }
+
+  function renderFromSchema(schema, content, theme) {
+    theme = theme === 'dark' ? 'dark' : 'light';
     var components = (schema && schema.components) || {};
     var header = components['grid-page-header'] || {};
     var shareQr = components['grid-share-qr'] || {};
@@ -152,8 +352,13 @@
       }) || {};
       var cardUrl = card.url || card.route || contentCard.url || contentCard.route || '';
       var subtitle = card.subtitle || contentCard.subtitle || '';
-      var iconHtml = iconSvg(card.iconToken || contentCard.iconToken || 'user');
+      var brand = brandFromCard(card, contentCard);
+      var title = productTitle(brand ? brand.id : '', card.title || contentCard.title || '');
+      var iconHtml = brand
+        ? themedImg(brand.iconLight, brand.iconDark, theme, '', '')
+        : iconSvg(card.iconToken || contentCard.iconToken || 'user');
       return '<button type="button" class="ahp-gn-feature" data-action="' + esc(card.actionId || contentCard.actionId || '') + '"'
+        + (title ? ' title="' + esc(title) + '"' : '')
         + (cardUrl ? ' data-url="' + esc(cardUrl) + '"' : '')
         + ' data-open-in="inAppWebView"'
         + ' style="--ahp-gn-start:' + esc(card.gradientStart || card.color || contentCard.gradientStart || '#dce4ff')
@@ -161,27 +366,71 @@
         + ';--ahp-gn-icon:' + esc(card.color || contentCard.color || '#5b6cff')
         + ';--ahp-gn-text:' + esc(card.textColor || contentCard.textColor || '#312e81')
         + ';color:' + esc(card.textColor || contentCard.textColor || '#312e81') + '">'
-        + '<span class="ahp-gn-feature-icon">' + iconHtml + '</span>'
-        + '<strong>' + esc(card.title || contentCard.title || '') + '</strong>'
+        + '<span class="ahp-gn-feature-icon' + (brand ? ' is-brand is-' + esc(brand.id) : '') + '">' + iconHtml + '</span>'
+        + '<strong>' + esc(title) + '</strong>'
         + (subtitle ? '<small class="ahp-gn-feature-sub">' + esc(subtitle) + '</small>' : '')
         + '<span class="ahp-gn-feature-cta" aria-hidden="true"><em>' + esc(card.ctaLabel || contentCard.ctaLabel || 'Explore Now') + '</em> ' + iconSvg('chevron-right') + '</span>'
         + '<span class="ahp-gn-feature-go" aria-hidden="true">' + iconSvg('chevron-right') + '</span>'
         + '</button>';
     }).join('');
 
-    var modes = Array.isArray(shareQr.modes) ? shareQr.modes : [];
-    var selectedMode = String(shareQr.selectedMode || 'professional');
-    var modesHtml = modes.map(function (mode) {
-      var id = String((mode && mode.id) || '');
-      var selected = mode && (mode.selected === true || id === selectedMode);
-      var modeIcon = String((mode && mode.iconToken) || (id === 'circle' ? 'users' : 'user'));
-      return '<button type="button" class="ahp-gn-qr-mode' + (selected ? ' is-active' : '') + '"'
-        + ' data-action="' + esc((mode && mode.actionId) || 'grid-select-qr-mode') + '"'
-        + ' data-mode="' + esc(id) + '">'
-        + '<span class="ahp-gn-qr-mode-icon" aria-hidden="true">' + iconSvg(modeIcon) + '</span>'
-        + '<span class="ahp-gn-qr-mode-label">' + esc((mode && mode.label) || id) + '</span>'
-        + '</button>';
-    }).join('');
+    var productToggle = components['grid-product-toggle'] || {};
+    var modes = Array.isArray(productToggle.modes) && productToggle.modes.length
+      ? productToggle.modes
+      : (Array.isArray(shareQr.modes) ? shareQr.modes : []);
+    var selectedMode = String(
+      productToggle.selectedMode || shareQr.selectedMode || exploreSection.selectedFilter || 'professional'
+    );
+    selectedMode = selectedMode === 'circle' ? 'circle' : 'professional';
+    modes.forEach(function (mode) {
+      if (mode && mode.selected === true) {
+        selectedMode = String(mode.id || 'professional') === 'circle' ? 'circle' : 'professional';
+      }
+    });
+
+    var schemaActions = (schema && schema.actions) || {};
+    function actionUrl(actionId) {
+      var action = schemaActions[actionId] || {};
+      return action.url || (action.destination && action.destination.url) || action.route || '';
+    }
+    // Updates follow the shared product mode (no second filter row on web/app).
+    var selectedFilter = selectedMode;
+
+    var productItems = modes.length ? modes : [
+      { id: 'professional', label: 'Grid-one', actionId: 'grid-select-qr-mode' },
+      { id: 'circle', label: 'Grid-Chat', actionId: 'grid-select-qr-mode' }
+    ];
+    var productToggleHtml = '<div class="ahp-gn-product-toggle ahp-gn-qr-modes" role="tablist" aria-label="Grid product"'
+      + ' data-component-id="grid-product-toggle">'
+      + productItems.map(function (item) {
+        var id = String((item && item.id) || 'professional');
+        id = id === 'circle' ? 'circle' : 'professional';
+        var selected = id === selectedMode;
+        var brand = productBrand(id);
+        var label = productTitle(id, (item && item.label) || id);
+        var iconTok = String((item && item.iconToken) || (id === 'circle' ? 'message' : 'briefcase'));
+        var logoSource = {
+          logoLight: (item && item.logoUrl) || (brand && brand.logoLight) || '',
+          logoDark: (item && item.logoUrlDark) || (brand && brand.logoDark) || '',
+          logoUrl: (item && item.logoUrl) || '',
+          logoUrlDark: (item && item.logoUrlDark) || ''
+        };
+        var useLogo = item && item.useLogo === false ? false : true;
+        var logoHtml = useLogo ? pillLogoHtml(logoSource) : '';
+        if (!logoHtml && brand) logoHtml = pillLogoHtml(brand);
+        return '<button type="button" class="ahp-gn-qr-mode' + (selected ? ' is-active' : '') + '"'
+          + ' data-action="' + esc((item && item.actionId) || productToggle.actionId || 'grid-select-qr-mode') + '"'
+          + ' data-mode="' + esc(id) + '"'
+          + ' data-recent-filter="' + esc(id) + '"'
+          + (label ? ' aria-label="' + esc(label) + '" title="' + esc(label) + '"' : '') + '>'
+          + (logoHtml
+            ? logoHtml
+            : '<span class="ahp-gn-qr-mode-icon" aria-hidden="true">' + iconSvg(iconTok) + '</span>'
+              + '<span class="ahp-gn-qr-mode-label">' + esc(label) + '</span>')
+          + '</button>';
+      }).join('')
+      + '</div>';
+
     var qrByMode = (shareQr.qrImageUrlsByMode && typeof shareQr.qrImageUrlsByMode === 'object')
       ? shareQr.qrImageUrlsByMode : {};
     var qrImage = shareQr.imageUrl || shareQr.qrImageUrl || shareQr.image || qrByMode[selectedMode] || '';
@@ -191,19 +440,28 @@
         .replace('{payload}', encodeURIComponent(String(shareQr.qrPayload)))
         .replace('{mode}', encodeURIComponent(selectedMode));
     }
-    // Preview-only layout: copy + QR on top, mode pills full-width at bottom.
+    // Preview layout: shared product toggle above; QR card has no second toggle.
     // QR image URLs / mode actions unchanged. Header icon prefers qrcode/scanner (not grid).
     var shareIconToken = String(shareQr.iconToken || 'qrcode').toLowerCase();
     if (!shareIconToken || shareIconToken === 'grid' || shareIconToken === 'border-all') {
       shareIconToken = 'qrcode';
     }
+    var shareModeLabel = selectedMode === 'circle' ? 'Grid-Chat' : 'Grid-one';
     var shareQrHtml = '<section class="ahp-gn-qr">'
       + '<div class="ahp-gn-qr-top">'
       + '<div class="ahp-gn-qr-copy">'
       + '<span class="ahp-gn-qr-icon">' + iconSvg(shareIconToken) + '</span>'
       + '<div class="ahp-gn-qr-text">'
       + '<strong>' + esc(shareQr.title || 'Share Profile QR') + '</strong>'
-      + '<small>' + esc(shareQr.subtitle || 'Share your professional or circle profile with anyone.') + '</small>'
+      + '<small data-share-sub="1">' + esc((function () {
+        var shareSubtitle = String(shareQr.subtitle || '').trim();
+        if (!shareSubtitle
+          || shareSubtitle === 'Share your professional or circle profile with anyone.'
+          || shareSubtitle === 'Share your Grid-one or Grid-Chat profile with anyone.') {
+          return 'Share your ' + shareModeLabel + ' profile with anyone.';
+        }
+        return shareSubtitle;
+      })()) + '</small>'
       + '</div></div>'
       + '<div class="ahp-gn-qr-media">'
       + '<div class="ahp-gn-qr-frame"'
@@ -215,42 +473,31 @@
       + '</div>'
       + '<span class="ahp-gn-qr-caption">' + esc(shareQr.qrCaption || 'Scan to connect') + '</span>'
       + '</div></div>'
-      + '<div class="ahp-gn-qr-modes" role="tablist">' + modesHtml + '</div>'
       + '</section>';
-
-    var schemaActions = (schema && schema.actions) || {};
-    function actionUrl(actionId) {
-      var action = schemaActions[actionId] || {};
-      return action.url || (action.destination && action.destination.url) || action.route || '';
-    }
-    var filters = Array.isArray(exploreSection.filters) ? exploreSection.filters : [];
-    // Drop legacy "All" chip so UI matches Professional / Chat tabs.
-    filters = filters.filter(function (filter) {
-      return String((filter && filter.id) || '') !== 'all';
+    var clearedProfessional = {};
+    var clearedCircle = {};
+    readClearedUpdateIds('professional').forEach(function (cid) { clearedProfessional[cid] = true; });
+    readClearedUpdateIds('circle').forEach(function (cid) { clearedCircle[cid] = true; });
+    var contentExploreItems = (content.exploring && Array.isArray(content.exploring.items))
+      ? content.exploring.items : [];
+    var contentExploreById = {};
+    contentExploreItems.forEach(function (it) {
+      if (!it || typeof it !== 'object') return;
+      var cid = String(it.id || '').replace(/^grid-explore-/, '');
+      if (cid) contentExploreById[cid] = it;
     });
-    if (!filters.length) {
-      filters = [
-        { id: 'professional', label: 'Professional', iconToken: 'briefcase', selected: true },
-        { id: 'circle', label: 'Chat', iconToken: 'message', selected: false }
-      ];
-    }
-    var selectedFilter = 'professional';
-    filters.forEach(function (filter) {
-      if (filter && filter.selected) selectedFilter = String(filter.id || 'professional');
-    });
-    var filtersHtml = filters.map(function (filter) {
-      var id = String((filter && filter.id) || 'professional');
-      var label = String((filter && filter.label) || id);
-      if (id === 'circle' && /circle/i.test(label)) label = 'Chat';
-      var iconTok = String((filter && filter.iconToken) || (id === 'circle' ? 'message' : 'briefcase'));
-      return '<button type="button" class="ahp-gn-filter' + (filter && filter.selected ? ' is-active' : '') + '"'
-        + ' data-recent-filter="' + esc(id) + '">'
-        + '<span class="ahp-gn-filter-icon" aria-hidden="true">' + iconSvg(iconTok) + '</span>'
-        + '<span class="ahp-gn-filter-label">' + esc(label) + '</span>'
-        + '</button>';
-    }).join('');
     var exploreHtml = exploreIds.map(function (id) {
       var item = components[id] || {};
+      var rawId = String(id || '').replace(/^grid-explore-/, '');
+      if (!rawId && item.id) rawId = String(item.id).replace(/^grid-explore-/, '');
+      var contentItem = contentExploreById[rawId] || {};
+      if (isEmptyPlaceholderUpdate(item, rawId) || isEmptyPlaceholderUpdate(contentItem, rawId)) return '';
+      var space = normalizeUpdateSpace(
+        item.space || contentItem.space,
+        rawId,
+        item.actionId || contentItem.actionId
+      );
+      if (space === 'circle' ? isClearedUpdateId(clearedCircle, rawId) : isClearedUpdateId(clearedProfessional, rawId)) return '';
       var itemUrl = item.url || item.route || actionUrl(item.actionId || '');
       var initials = String(item.initials || '').trim();
       var time = String(item.time || '').trim();
@@ -259,7 +506,6 @@
       if (preview.indexOf(' · ') > -1 && time && preview.slice(-time.length) === time) {
         preview = preview.replace(/\s·\s[^\·]+$/, '');
       }
-      var space = String(item.space || 'professional');
       var tint = item.backgroundColor || (space === 'circle' ? '#fff4ec' : '#eef2ff');
       var avatar = item.avatarColor || item.color || '#5b6cff';
       var unread = item.unread === true || item.unread === 1 || item.unread === '1';
@@ -269,8 +515,9 @@
       var avatarInner = avatarImg
         ? '<img src="' + esc(avatarImg) + '" alt="" width="42" height="42">'
         : (iconTok ? iconSvg(iconTok) : esc(initials || '•'));
-      var hidden = selectedFilter !== 'all' && space !== selectedFilter;
+      var hidden = space !== selectedFilter;
       return '<button type="button" class="ahp-gn-activity' + (unread ? ' is-unread' : '') + '" data-space="' + esc(space) + '"'
+        + ' data-item-id="' + esc(rawId) + '"'
         + (hidden ? ' hidden' : '')
         + ' data-action="' + esc(item.actionId || '') + '"'
         + (itemUrl ? ' data-url="' + esc(itemUrl) + '"' : '')
@@ -348,6 +595,7 @@
       + '<div class="ahp-gn-feature-stage">'
       + '<div class="ahp-gn-feature-row">' + featuresHtml + '</div>'
       + '</div>'
+      + productToggleHtml
       + shareQrHtml
       + '<section class="ahp-gn-updates">'
       + '<div class="ahp-gn-section-head">'
@@ -356,12 +604,14 @@
       + '<h2>' + esc(exploreSection.title || 'Updates') + '</h2>'
       + (exploreSection.badge ? '<span class="ahp-gn-recent-new">' + esc(exploreSection.badge) + '</span>' : '')
       + '</div>'
+      + '<div class="ahp-gn-section-actions">'
+      + '<button type="button" class="ahp-gn-clear-all" data-clear-updates="1">Clear All</button>'
       + '<button type="button" class="ahp-gn-see-all" data-action="' + esc(trailing.actionId || 'grid-see-all-exploring') + '"'
       + (actionUrl(trailing.actionId || 'grid-see-all-exploring') ? ' data-url="' + esc(actionUrl(trailing.actionId || 'grid-see-all-exploring')) + '"' : '')
       + '>'
       + esc(trailing.label || 'View All') + ' ' + iconSvg('chevron-right') + '</button>'
       + '</div>'
-      + (filtersHtml ? '<div class="ahp-gn-filters" role="tablist">' + filtersHtml + '</div>' : '')
+      + '</div>'
       + '<div class="ahp-gn-explore-row">' + exploreHtml + '</div>'
       + '<button type="button" class="ahp-gn-view-all-updates" data-action="' + esc((exploreSection.footer && exploreSection.footer.actionId) || trailing.actionId || 'grid-see-all-exploring') + '"'
       + (actionUrl((exploreSection.footer && exploreSection.footer.actionId) || trailing.actionId || 'grid-see-all-exploring') ? ' data-url="' + esc(actionUrl((exploreSection.footer && exploreSection.footer.actionId) || trailing.actionId || 'grid-see-all-exploring')) + '"' : '')
@@ -386,10 +636,21 @@
     }
   }
 
+  function syncThemedImages(host, theme) {
+    if (!host || !host.querySelectorAll) return;
+    var dark = theme === 'dark';
+    host.querySelectorAll('img[data-logo-light][data-logo-dark]').forEach(function (img) {
+      var next = dark ? (img.getAttribute('data-logo-dark') || '') : (img.getAttribute('data-logo-light') || '');
+      if (next && img.getAttribute('src') !== next) img.setAttribute('src', next);
+    });
+  }
+
   function applyPhoneTheme(host, theme) {
     if (!host) return;
-    host.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
-    host.classList.toggle('dark', theme === 'dark');
+    var resolved = theme === 'dark' ? 'dark' : 'light';
+    host.setAttribute('data-theme', resolved);
+    host.classList.toggle('dark', resolved === 'dark');
+    syncThemedImages(host, resolved);
   }
 
   // GRID has no theme toggle. Appearance is driven entirely by the account's
@@ -435,29 +696,46 @@
     // preference in render() via applyAppearance(), not a header button.
     root.querySelectorAll('[data-recent-filter]').forEach(function (chip) {
       chip.addEventListener('click', function () {
-        var filter = chip.getAttribute('data-recent-filter') || 'all';
-        root.querySelectorAll('[data-recent-filter]').forEach(function (el) {
-          el.classList.toggle('is-active', el === chip);
-        });
-        root.querySelectorAll('.ahp-gn-activity').forEach(function (row) {
-          var space = row.getAttribute('data-space') || '';
-          row.hidden = filter !== 'all' && space !== filter;
-        });
+        setSharedProductMode(root, chip.getAttribute('data-recent-filter') || 'professional');
       });
     });
+    root.querySelectorAll('[data-clear-updates]').forEach(function (btn) {
+      btn.addEventListener('click', function (ev) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        var filter = activeUpdatesFilter(root);
+        var ids = [];
+        // Clear every notification belonging to the active tab only
+        // (Professional Space vs Circle Connect / Chat). Other tab stays.
+        root.querySelectorAll('.ahp-gn-activity').forEach(function (row) {
+          var space = normalizeUpdateSpace(
+            row.getAttribute('data-space'),
+            row.getAttribute('data-item-id'),
+            row.getAttribute('data-action')
+          );
+          if (space !== filter) return;
+          var itemId = String(row.getAttribute('data-item-id') || '').replace(/^grid-explore-/, '');
+          if (itemId) ids.push(itemId);
+          row.remove();
+        });
+        rememberClearedUpdateIds(filter, ids);
+        var badge = root.querySelector('.ahp-gn-recent-new');
+        if (badge) {
+          var unreadLeft = root.querySelectorAll('.ahp-gn-activity.is-unread').length;
+          if (unreadLeft > 0) badge.textContent = unreadLeft + ' new';
+          else badge.remove();
+        }
+        syncUpdatesEmptyState(root);
+      });
+    });
+    syncUpdatesEmptyState(root);
     root.querySelectorAll('[data-action]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var actionId = btn.getAttribute('data-action') || '';
         var mode = btn.getAttribute('data-mode') || '';
         var url = btn.getAttribute('data-url') || '';
         if (actionId === 'grid-select-qr-mode' && mode) {
-          root.querySelectorAll('.ahp-gn-qr-mode').forEach(function (el) {
-            el.classList.toggle('is-active', el.getAttribute('data-mode') === mode);
-          });
-          var frame = root.querySelector('.ahp-gn-qr-frame');
-          var img = frame ? frame.querySelector('img') : null;
-          var nextSrc = frame ? (frame.getAttribute('data-qr-' + mode) || '') : '';
-          if (img && nextSrc) img.src = nextSrc;
+          setSharedProductMode(root, mode);
         }
         if (typeof runtime.onAction === 'function') {
           runtime.onAction(actionId, {
@@ -489,7 +767,17 @@
     }
 
     var content = extractContent(payload, schema);
-    el.innerHTML = renderFromSchema(schema, content);
+    var forcedTheme = String(requested.webThemeOverride || '').toLowerCase();
+    var paintedTheme = '';
+    var themeHost = phoneThemeHost(el);
+    if (themeHost) paintedTheme = String(themeHost.getAttribute('data-theme') || '').toLowerCase();
+    var accountTheme = String((schema.theme && schema.theme.defaultMode) || 'system').toLowerCase();
+    var initialTheme = (forcedTheme === 'dark' || forcedTheme === 'light')
+      ? forcedTheme
+      : ((paintedTheme === 'dark' || paintedTheme === 'light')
+        ? paintedTheme
+        : (accountTheme === 'dark' || accountTheme === 'light' ? accountTheme : currentPhoneTheme(themeHost)));
+    el.innerHTML = renderFromSchema(schema, content, initialTheme);
     bindActions(el, runtime);
     // Studio Dark/Light passes webThemeOverride. Mobile schema defaultMode is unchanged.
     var forced = String(requested.webThemeOverride || '').toLowerCase();

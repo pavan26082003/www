@@ -872,6 +872,101 @@
       };
     }
 
+    function isGetStatusControl(control) {
+      var name = String((control && (control.parameterName || control.parameter || control.label)) || '')
+        .toLowerCase()
+        .replace(/[_-]+/g, ' ');
+      return name.indexOf('get status') !== -1;
+    }
+
+    function statusUiSource(control) {
+      var meta = (control && (control.protocolMeta || control.meta)) || {};
+      return String(meta.ui_type_source || meta.source || '').toLowerCase();
+    }
+
+    function getStatusSlug(control) {
+      var pageNo = String((control && control.pageNo) || '');
+      var name = String((control && (control.parameterName || control.parameter || control.label)) || '');
+      var slug = (pageNo + ':' + name).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      return slug || 'get_status';
+    }
+
+    function statusConsoleLine(control) {
+      var props = control && control.component && control.component.props;
+      if (props && props.statusConsoleLine) return String(props.statusConsoleLine);
+      var meta = (control && control.protocolMeta) || {};
+      var generic = { data: 1, trigger: 1, command: 1, response: 1, error: 1, none: 1, button: 1, text: 1, checkstatus: 1 };
+      var parts = [meta.field_description, meta.field_name, control && control.label, control && control.componentLabel];
+      var token = '';
+      for (var i = 0; i < parts.length; i++) {
+        var raw = String(parts[i] || '').trim();
+        if (!raw || generic[raw.toLowerCase()] || raw.toLowerCase().indexOf('get status') !== -1) continue;
+        token = raw.toLowerCase().replace(/[^a-z0-9]+/g, '');
+        if (token) break;
+      }
+      if (!token) return '';
+      var rawValue = control && control.value != null && control.value !== '' ? control.value : control.initialValue;
+      var value = String(rawValue == null ? '' : rawValue).trim().toLowerCase();
+      return token + '=' + (value || '--');
+    }
+
+    function buildCheckStatusCard(control, groupSlug) {
+      var key = controlKeyMap[control.id];
+      var card = buildParameterCard(control, key, stateParameters[key], theme, constants);
+      var openPath = 'state.getStatusResponse.' + groupSlug + '.open.value';
+      var onTap = [
+        setStateStep(openPath, { type: 'expression', op: 'not', args: [openPath] })
+      ];
+      var stateEntry = stateParameters[key];
+      var actionId = stateEntry && stateEntry.meta && stateEntry.meta.actionId;
+      if (actionId && stateEntry && !stateEntry.readOnly) {
+        onTap.push(invokeAction(actionId, { parameter: key, value: '{event.value}', operation: 'execute' }));
+      }
+      card.label = String(control.parameterName || control.parameter || control.label || 'Command Get Status');
+      card.componentType = 'button';
+      delete card.valueText;
+      delete card.content;
+      card.accessory = {
+        type: 'button',
+        text: 'Check Status',
+        variant: 'primary',
+        backgroundColor: normalizeColor((control.styles && control.styles.accentColor) || theme.buttonBgColor || theme.accentColor, '#2563EB'),
+        foregroundColor: normalizeColor(theme.buttonTextColor, '#FFFFFF'),
+        onTap: onTap
+      };
+      return card;
+    }
+
+    function buildStatusConsoleCard(groupSlug, text) {
+      var textPath = 'state.getStatusResponse.' + groupSlug + '.text.value';
+      var openPath = 'state.getStatusResponse.' + groupSlug + '.open.value';
+      return {
+        type: 'parameterCard',
+        id: 'status_console_' + groupSlug,
+        label: '',
+        icon: 'gauge',
+        componentType: 'value',
+        visible: { type: 'binding', path: openPath, mode: 'oneWay' },
+        valueText: { type: 'binding', path: textPath, mode: 'oneWay' },
+        content: {
+          type: 'text',
+          text: text,
+          textBinding: { type: 'binding', path: textPath, mode: 'oneWay' }
+        },
+        style: {
+          backgroundColor: '#0B0F17',
+          borderColor: '#1F2937',
+          borderWidth: 1,
+          radius: 8,
+          padding: { top: 8, right: 10, bottom: 8, left: 10 },
+          textColor: '#E5E7EB',
+          mutedTextColor: '#E5E7EB',
+          minHeight: 44
+        }
+      };
+    }
+
+    var statusConsoleState = {};
     var routePages = (pagesMeta.length ? pagesMeta : [{ id: 'page-1', pageNo: '1', title: 'Controls' }]).map(function (page, pageIndex) {
       var pageControls = controls.filter(function (control) {
         return String(control.pageNo) === String(page.pageNo);
@@ -879,9 +974,44 @@
       var children = [];
       if (bool(theme.heroVisible)) children.push(buildPageHero(page, pageIndex, pageControls));
       if (bool(theme.nameCardVisible)) children.push(buildNameCard(page, pageIndex));
+      var seenStatus = {};
       pageControls.forEach(function (control) {
-        var key = controlKeyMap[control.id];
-        children.push(buildParameterCard(control, key, stateParameters[key], theme, constants));
+        if (!isGetStatusControl(control)) {
+          var key = controlKeyMap[control.id];
+          children.push(buildParameterCard(control, key, stateParameters[key], theme, constants));
+          return;
+        }
+        var groupSlug = getStatusSlug(control);
+        if (seenStatus[groupSlug]) return;
+        seenStatus[groupSlug] = true;
+        var group = pageControls.filter(function (item) {
+          return isGetStatusControl(item) && getStatusSlug(item) === groupSlug;
+        });
+        var command = null;
+        var responses = [];
+        group.forEach(function (item) {
+          var source = statusUiSource(item);
+          if (source === 'response') responses.push(item);
+          else if (source !== 'error' && !command) command = item;
+        });
+        if (command) children.push(buildCheckStatusCard(command, groupSlug));
+        var lines = [];
+        var commandProps = command && command.component && command.component.props;
+        if (commandProps && commandProps.statusConsoleText) {
+          lines = String(commandProps.statusConsoleText).split('\n').filter(Boolean);
+        }
+        if (!lines.length) {
+          responses.forEach(function (item) {
+            var line = statusConsoleLine(item);
+            if (line) lines.push(line);
+          });
+        }
+        var text = lines.join('\n');
+        statusConsoleState[groupSlug] = {
+          open: { type: 'boolean', value: false },
+          text: { type: 'string', value: text }
+        };
+        children.push(buildStatusConsoleCard(groupSlug, text));
       });
       if (!children.length) {
         children.push({
@@ -1036,7 +1166,8 @@
         online: { type: 'boolean', value: true },
         saving: { type: 'boolean', value: false },
         error: { type: 'null', value: null },
-        parameters: stateParameters
+        parameters: stateParameters,
+        getStatusResponse: statusConsoleState
       },
       dataSources: {
         deviceCommand: {

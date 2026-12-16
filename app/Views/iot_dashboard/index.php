@@ -2,6 +2,11 @@
 $iotDevices = isset($devices) && is_array($devices) ? $devices : array();
 $savedSchema = isset($schema) && is_array($schema) ? $schema : array();
 $savedAccessToken = isset($accessToken) ? trim((string) $accessToken) : '';
+$iotPageMode = (isset($pageMode) && (string) $pageMode === 'dual') ? 'dual' : 'home';
+$dualParentName = isset($dualParentName) ? trim((string) $dualParentName) : '';
+if ($dualParentName === '') {
+    $dualParentName = 'Dual model';
+}
 $v8ApiBase = isset($v8ApiPath) ? rtrim((string) $v8ApiPath, '/') : '';
 $v8DeviceApiBase = isset($v8DeviceApiPath) ? rtrim((string) $v8DeviceApiPath, '/') : 'https://efactor.tech/v8/iot_api_creation.php';
 $tokenSuffix = $savedAccessToken !== '' ? '&access_token=' . rawurlencode($savedAccessToken) : '';
@@ -66,6 +71,7 @@ $tokenSuffix = $savedAccessToken !== '' ? '&access_token=' . rawurlencode($saved
 .iot-shell.is-dark .iot-phone-header h2{color:#f8fafc}
 .iot-shell.is-dark .iot-device-search,
 .iot-shell.is-dark .iot-header-search-btn,
+.iot-shell.is-dark .iot-header-back-btn,
 .iot-shell.is-dark .iot-stats-card{background:#151b2e;color:#f8fafc}
 .iot-shell.is-dark .iot-device-search input{color:#f8fafc}
 .iot-shell.is-dark .iot-device-card.is-offline{
@@ -237,6 +243,19 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
   display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
   padding:4px 2px 12px;margin-bottom:4px;
   background:transparent;box-shadow:none;
+}
+.iot-phone-header-copy{flex:1;min-width:0}
+.iot-header-back-btn{
+  width:42px;height:42px;margin-top:2px;border-radius:14px;flex-shrink:0;border:0;padding:0;
+  background:#fff;box-shadow:0 8px 20px rgba(17,24,39,.1);
+  display:flex;align-items:center;justify-content:center;
+  color:#111827;cursor:pointer;transition:transform .15s ease, box-shadow .15s ease;
+}
+.iot-header-back-btn:hover{transform:scale(1.04);box-shadow:0 10px 24px rgba(17,24,39,.14)}
+.iot-header-back-btn:active{transform:scale(.96)}
+.iot-header-back-btn svg{
+  width:22px;height:22px;stroke:currentColor;fill:none;
+  stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;
 }
 .iot-phone-header h2{margin:4px 0 2px;font-size:22px;font-weight:800;line-height:1.08;color:#111827}
 .iot-phone-header .iot-eyebrow{color:#9ca3af;font-size:12px;font-weight:600;text-transform:none;letter-spacing:0}
@@ -667,6 +686,12 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
 }
 .is-online .iot-device-type{color:rgba(255,255,255,.42)}
 .is-offline .iot-device-type{color:#cbd5e1}
+.iot-dual-badge{
+  display:inline-flex;align-items:center;margin-left:6px;padding:1px 6px;border-radius:999px;
+  font-size:9px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;vertical-align:middle;
+  background:#dbeafe;color:#1d4ed8;
+}
+.is-online .iot-dual-badge{background:rgba(255,255,255,.18);color:#fff}
 
 /* product image */
 .iot-product-wrap{
@@ -813,7 +838,9 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
      data-profile-token="<?= htmlspecialchars($savedAccessToken, ENT_QUOTES, 'UTF-8') ?>"
      data-user-id="<?= (int) ($userId ?? 0) ?>"
      data-csrf-name="<?= htmlspecialchars($csrfTokenName ?? '', ENT_QUOTES, 'UTF-8') ?>"
-     data-csrf-hash="<?= htmlspecialchars($csrfHash ?? '', ENT_QUOTES, 'UTF-8') ?>">
+     data-csrf-hash="<?= htmlspecialchars($csrfHash ?? '', ENT_QUOTES, 'UTF-8') ?>"
+     data-page-mode="<?= htmlspecialchars($iotPageMode, ENT_QUOTES, 'UTF-8') ?>"
+     data-dual-page="<?= htmlspecialchars(site_url('iot-dashboard/dual'), ENT_QUOTES, 'UTF-8') ?>">
   <section class="iot-shell">
     <script>
     (function () {
@@ -835,9 +862,11 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
     <div class="iot-toolbar">
       <button type="button" class="iot-icon-btn" id="iotBackBtn">&#8592; Back</button>
       <div class="iot-title-block">
-        <span>Device Experience</span>
-        <h1>IoT Dashboard</h1>
-        <p>Live profile devices with production mobile schema.</p>
+        <span><?= $iotPageMode === 'dual' ? 'Dual model' : 'Device Experience' ?></span>
+        <h1><?= $iotPageMode === 'dual' ? 'Dual Devices' : 'IoT Dashboard' ?></h1>
+        <p><?= $iotPageMode === 'dual'
+            ? htmlspecialchars($dualParentName, ENT_QUOTES, 'UTF-8') . ' — choose a model to open its controls.'
+            : 'Live profile devices with production mobile schema.' ?></p>
       </div>
       <button type="button" class="iot-icon-btn iot-theme-btn" id="iotThemeBtn" data-mode="system" aria-pressed="false" aria-label="Following phone appearance. Click for light mode" title="System appearance (click for light)">System</button>
       <button type="button" class="iot-icon-btn" id="iotRefreshBtn">&#8635; Refresh</button>
@@ -863,8 +892,10 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
         <button type="button" class="iot-schema-btn" id="iotGenerateSchemaBtn">Skema Generate</button>
         <div class="iot-detail-panel glass-panel" id="iotDetailPanel">
           <span class="iot-panel-label">Selected Device</span>
-          <strong>Tap any device card</strong>
-          <p>Device details will appear here for app developer API wiring.</p>
+          <strong><?= $iotPageMode === 'dual' ? 'Tap a model card' : 'Tap any device card' ?></strong>
+          <p><?= $iotPageMode === 'dual'
+              ? 'Each card opens that model in the device UI.'
+              : 'Device details will appear here for app developer API wiring.' ?></p>
         </div>
       </div>
 
@@ -873,9 +904,16 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
           <div class="iot-phone-status"><span>9:41</span><span>LTE&nbsp;&nbsp;100%</span></div>
           <div class="iot-phone-screen">
             <div class="iot-phone-header">
-              <div>
-                <span class="iot-eyebrow">Smart Home</span>
-                <h2>My Devices</h2>
+              <?php if ($iotPageMode === 'dual') : ?>
+              <button type="button" class="iot-header-back-btn" id="iotPhoneBackBtn" aria-label="Back to devices" title="Back to devices">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M15 18l-6-6 6-6"/>
+                </svg>
+              </button>
+              <?php endif; ?>
+              <div class="iot-phone-header-copy">
+                <span class="iot-eyebrow"><?= $iotPageMode === 'dual' ? 'Dual model' : 'Smart Home' ?></span>
+                <h2><?= $iotPageMode === 'dual' ? htmlspecialchars($dualParentName, ENT_QUOTES, 'UTF-8') : 'My Devices' ?></h2>
                 <p id="iotSummaryText"><?= count($iotDevices) ?> products ready</p>
               </div>
               <div class="iot-header-actions">
@@ -890,12 +928,14 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
                     <path d="M20 20l-3.5-3.5"/>
                   </svg>
                 </button>
+                <?php if ($iotPageMode !== 'dual') : ?>
                 <button type="button" class="iot-header-add-btn" id="iotAddDeviceBtn" aria-label="Add device" title="Scan QR to add device">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M12 5v14"/>
                     <path d="M5 12h14"/>
                   </svg>
                 </button>
+                <?php endif; ?>
               </div>
             </div>
             <label class="iot-device-search" id="iotDeviceSearchBar" for="iotDeviceSearch">
@@ -908,7 +948,7 @@ html.iot-is-dark .iot-qr-manual-input{background:#1e293b;color:#f8fafc;border-co
             <div class="iot-stats-card" id="iotStatsCard">
               <div class="iot-stats-card-left">
                 <span class="iot-stats-card-label" id="iotStatsDate"></span>
-                <span class="iot-stats-card-title">Connected Devices</span>
+                <span class="iot-stats-card-title"><?= $iotPageMode === 'dual' ? 'Models' : 'Connected Devices' ?></span>
                 <div class="iot-stats-card-value" id="iotStatsOnline">0 <span>online</span></div>
               </div>
               <div class="iot-stats-card-art" aria-hidden="true">
@@ -1068,7 +1108,8 @@ window.IOT_DASHBOARD_BOOT = {
   devices: <?= json_encode($iotDevices, JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE) ?>,
   schema:  <?= json_encode($savedSchema, JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE) ?>,
   accessToken: <?= json_encode($savedAccessToken, JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE) ?>,
-  accessTokenSource: 'efactorproduct'
+  accessTokenSource: 'efactorproduct',
+  pageMode: <?= json_encode($iotPageMode, JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE) ?>
 };
 
 (function () {
@@ -1095,6 +1136,8 @@ window.IOT_DASHBOARD_BOOT = {
 
   var boot    = window.IOT_DASHBOARD_BOOT || {};
   var devices = Array.isArray(boot.devices) ? boot.devices : [];
+  var pageMode = String(boot.pageMode || root.getAttribute('data-page-mode') || 'home');
+  var dualPageBase = root.getAttribute('data-dual-page') || '';
 
   /* ── sort: online devices first ──────────────────────────── */
   function sortDevicesOnlineFirst(list) {
@@ -1148,6 +1191,8 @@ window.IOT_DASHBOARD_BOOT = {
       powerOn      : online ? powerOn : false,
       modelName    : d.modelName     || d.model_name    || '',
       modelNumber  : d.modelNumber   || d.model_number  || '',
+      isDual       : d.is_dual === true || d.isDual === true || String(d.model_type || '').toLowerCase() === 'dual',
+      viewUrl      : d.view_url      || d.viewUrl       || '',
     };
   }
 
@@ -1315,10 +1360,15 @@ window.IOT_DASHBOARD_BOOT = {
       ? '<p class="iot-device-type">' + esc(p.deviceType) + '</p>'
       : '';
 
+    var dualBadge = (p.isDual && pageMode !== 'dual')
+      ? '<span class="iot-dual-badge">Dual</span>'
+      : '';
     return (
       '<article class="iot-device-card' + cls + '" tabindex="0" role="listitem"'
     + ' data-device-index="' + i + '" data-node-id="' + esc(p.nodeId) + '"'
-    + ' aria-label="' + esc(p.productName) + ', ' + esc(p.brandName) + ', ' + stateLabel + '">'
+    + ' data-is-dual="' + (p.isDual ? '1' : '0') + '"'
+    + ' data-view-url="' + esc(p.viewUrl) + '"'
+    + ' aria-label="' + esc(p.productName) + ', ' + esc(p.brandName) + ', ' + stateLabel + (p.isDual ? ', dual model' : '') + '">'
 
     + '<div class="iot-card-top">'
     +   cardIconEl(p.brandLogo, p.brandName, p.deviceType || p.productName)
@@ -1326,7 +1376,7 @@ window.IOT_DASHBOARD_BOOT = {
     + '</div>'
 
     + '<div class="iot-card-body">'
-    +   '<h3 class="iot-device-name">' + esc(p.productName) + '</h3>'
+    +   '<h3 class="iot-device-name">' + esc(p.productName) + dualBadge + '</h3>'
     +   '<p class="iot-brand-name">' + esc(p.brandName) + '</p>'
     +   typeHtml
     + '</div>'
@@ -1349,7 +1399,7 @@ window.IOT_DASHBOARD_BOOT = {
 
   function updateStats() {
     var onlineCount = devices.filter(function (d) { return !!d.online; }).length;
-    if (summary) summary.textContent = devices.length + ' products · ' + onlineCount + ' online';
+    if (summary) summary.textContent = devices.length + (pageMode === 'dual' ? ' models · ' : ' products · ') + onlineCount + ' online';
     var statsOnline = document.getElementById('iotStatsOnline');
     if (statsOnline) statsOnline.innerHTML = onlineCount + ' <span>online</span>';
     var statsDate = document.getElementById('iotStatsDate');
@@ -1424,7 +1474,9 @@ window.IOT_DASHBOARD_BOOT = {
     if (!grid) return;
     devices = sortDevicesOnlineFirst(devices);
     if (!devices.length) {
-      grid.innerHTML = '<div class="iot-empty-state"><strong>No devices found</strong><br>Devices will appear here when this profile has records in efactorproduct.</div>';
+      grid.innerHTML = pageMode === 'dual'
+        ? '<div class="iot-empty-state"><strong>No models linked</strong><br>This dual model has no component models to open.</div>'
+        : '<div class="iot-empty-state"><strong>No devices found</strong><br>Devices will appear here when this profile has records in efactorproduct.</div>';
       updateStats();
       return;
     }
@@ -1469,6 +1521,10 @@ window.IOT_DASHBOARD_BOOT = {
 
   /* ── refresh ─────────────────────────────────────────────── */
   function refresh() {
+    if (pageMode === 'dual') {
+      window.location.reload();
+      return;
+    }
     if (!apiBase) {
       console.warn('[IoT] refresh() skipped — apiBase not set.');
       return;
@@ -2247,9 +2303,11 @@ window.IOT_DASHBOARD_BOOT = {
   });
   tokenInput?.addEventListener('input', updateApiUrls);
   tokenInput?.addEventListener('change', updateApiUrls);
-  document.getElementById('iotBackBtn')?.addEventListener('click', function(){
+  function goDashboardBack() {
     window.location.href = root.getAttribute('data-dashboard-url') || './';
-  });
+  }
+  document.getElementById('iotBackBtn')?.addEventListener('click', goDashboardBack);
+  document.getElementById('iotPhoneBackBtn')?.addEventListener('click', goDashboardBack);
 
   if (grid) {
     grid.addEventListener('click', function(e) {
@@ -2262,6 +2320,19 @@ window.IOT_DASHBOARD_BOOT = {
         e.preventDefault();
         toggleDevicePower(card, d);
         return;
+      }
+      var viewUrl = card.getAttribute('data-view-url') || (d && (d.view_url || d.viewUrl)) || '';
+      if (viewUrl) {
+        window.location.href = viewUrl;
+        return;
+      }
+      var isDualCard = card.getAttribute('data-is-dual') === '1' || (d && (d.is_dual === true || String(d.model_type || '').toLowerCase() === 'dual'));
+      if (isDualCard && pageMode !== 'dual' && dualPageBase) {
+        var dualNodeId = card.getAttribute('data-node-id') || (d && d.node_id) || '';
+        if (dualNodeId) {
+          window.location.href = dualPageBase + (dualPageBase.indexOf('?') >= 0 ? '&' : '?') + 'node_id=' + encodeURIComponent(dualNodeId);
+          return;
+        }
       }
       grid.querySelectorAll('.iot-device-card').forEach(function(c){ c.classList.remove('is-selected'); });
       card.classList.add('is-selected');
@@ -2290,6 +2361,9 @@ window.IOT_DASHBOARD_BOOT = {
   render();
   loadSavedAccessToken();
   updateApiUrls();
+  if (pageMode === 'dual') {
+    return;
+  }
 
   var IOT_STATUS_POLL_MS = 12000;
   var iotStatusPollTimer = null;

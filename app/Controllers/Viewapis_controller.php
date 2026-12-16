@@ -79,33 +79,92 @@ class Viewapis_controller extends Security_Controller {
                 return $this->response->setJSON(array("data" => array()));
             }
 
-            $list_data = $this->Viewapis_model->getApiTreeConfigList($itemid, $user_id, $modelno);
-            $legacy_data = $this->Viewapis_model->get_itemapis_for_view($itemid, $user_id, $modelno);
-            $list_data = is_array($list_data) ? $list_data : array();
-            $legacy_data = is_array($legacy_data) ? $legacy_data : array();
+            $apiTargets = array(array('id' => $itemid, 'model_name' => $modelno));
+            $db = \Config\Database::connect();
+
+            if ($itemid > 0 && $user_id !== null && $user_id !== ''
+                && $db->tableExists('vendorproducts')
+                && $db->fieldExists('model_type', 'vendorproducts')) {
+                $dualModel = $db->table('vendorproducts')
+                    ->select('id')
+                    ->where('id', $itemid)
+                    ->where('user_id', (int) $user_id)
+                    ->where('model_type', 'dual')
+                    ->get()
+                    ->getRowArray();
+
+                if ($dualModel) {
+                    if (!$db->tableExists('vendorproduct_components')) {
+                        log_message('error', 'View APIs: component table is missing for dual model ' . $itemid);
+                        return $this->response->setJSON(array(
+                            'data' => array(),
+                            'error' => 'Dual model component data is unavailable.'
+                        ));
+                    }
+
+                    $apiTargets = $db->table('vendorproduct_components c')
+                        ->select('v.id, v.modelname AS model_name')
+                        ->join('vendorproducts v', 'v.id = c.component_vendorproduct_id')
+                        ->join('vendorproducts d', 'd.id = c.dual_vendorproduct_id')
+                        ->where('c.dual_vendorproduct_id', $itemid)
+                        ->where('d.user_id', (int) $user_id)
+                        ->where('v.user_id', (int) $user_id)
+                        ->where('d.model_type', 'dual')
+                        ->where('v.model_type', 'normal')
+                        ->orderBy('c.slot_no', 'ASC')
+                        ->get()
+                        ->getResultArray();
+
+                    if (count($apiTargets) !== 2) {
+                        log_message('error', 'View APIs: dual model ' . $itemid . ' needs two valid components.');
+                        return $this->response->setJSON(array(
+                            'data' => array(),
+                            'error' => 'This dual model must have exactly two valid component models.'
+                        ));
+                    }
+                }
+            }
 
             $result = array();
             $seenLegacyKeys = array();
+            $showComponentNames = count($apiTargets) === 2;
 
-            foreach ($list_data as $data) {
-                $result[] = $this->_make_api_tree_row($data);
-                $seenLegacyKeys[$this->_api_legacy_key(
-                    isset($data->model_name) ? $data->model_name : '',
-                    isset($data->parameter_name) ? $data->parameter_name : '',
-                    isset($data->product_name) ? $data->product_name : ''
-                )] = true;
-            }
+            foreach ($apiTargets as $target) {
+                $targetId = (int) $target['id'];
+                $targetModelName = (string) $target['model_name'];
+                $modelLabel = $showComponentNames && trim($targetModelName) !== ''
+                    ? '<small class="api-model-label">' . htmlspecialchars($targetModelName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</small>'
+                    : '';
 
-            foreach ($legacy_data as $data) {
-                $legacyKey = $this->_api_legacy_key(
-                    isset($data->model_name) ? $data->model_name : '',
-                    isset($data->parameter_name) ? $data->parameter_name : '',
-                    isset($data->product_name) ? $data->product_name : ''
-                );
-                if (isset($seenLegacyKeys[$legacyKey])) {
-                    continue;
+                $list_data = $this->Viewapis_model->getApiTreeConfigList($targetId, $user_id, $targetModelName);
+                $legacy_data = $this->Viewapis_model->get_itemapis_for_view($targetId, $user_id, $targetModelName);
+                $list_data = is_array($list_data) ? $list_data : array();
+                $legacy_data = is_array($legacy_data) ? $legacy_data : array();
+
+                foreach ($list_data as $data) {
+                    $row = $this->_make_api_tree_row($data);
+                    $row[0] = $modelLabel . $row[0];
+                    $result[] = $row;
+                    $seenLegacyKeys[$this->_api_legacy_key(
+                        isset($data->model_name) ? $data->model_name : '',
+                        isset($data->parameter_name) ? $data->parameter_name : '',
+                        isset($data->product_name) ? $data->product_name : ''
+                    )] = true;
                 }
-                $result[] = $this->_make_legacy_api_row($data);
+
+                foreach ($legacy_data as $data) {
+                    $legacyKey = $this->_api_legacy_key(
+                        isset($data->model_name) ? $data->model_name : '',
+                        isset($data->parameter_name) ? $data->parameter_name : '',
+                        isset($data->product_name) ? $data->product_name : ''
+                    );
+                    if (isset($seenLegacyKeys[$legacyKey])) {
+                        continue;
+                    }
+                    $row = $this->_make_legacy_api_row($data);
+                    $row[0] = $modelLabel . $row[0];
+                    $result[] = $row;
+                }
             }
 
             return $this->response->setJSON(array("data" => $result));

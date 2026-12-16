@@ -66,6 +66,14 @@ class IotDeviceNormalizer
             'actions' => array(
                 'actions.onCardClick'   => 'POST device_card_click with node_id',
                 'actions.onPowerToggle' => 'POST device_power_toggle with node_id',
+                'actions.onCardClick.navigate' => 'Set only when is_dual is true. type dualDevices, with node_id and dual_model_id.',
+            ),
+            'dual' => array(
+                'is_dual'          => 'True when this device model is a dual vendor product',
+                'model_type'       => 'dual or normal',
+                'dual_model_id'    => 'vendorproducts id of the dual model. 0 for a normal device',
+                'dual_components'  => 'Normal models inside the dual model. Each item has id, slot_no, model_number, and ui_path',
+                'dual_components[].ui_path' => 'Web device UI for that component: items/view_page_ui/{id}?modelno=&node_id=',
             ),
         );
     }
@@ -228,6 +236,7 @@ class IotDeviceNormalizer
         $base = rtrim($apiBaseUrl !== '' ? $apiBaseUrl : self::detectApiBaseUrl(), '/');
         $nodeId = (string) ($device['node_id'] ?? '');
 
+        $existingNavigate = $device['actions']['onCardClick']['navigate'] ?? null;
         $device['actions'] = array(
             'onCardClick' => array(
                 'method' => 'POST',
@@ -251,6 +260,9 @@ class IotDeviceNormalizer
                 'responsePowerField' => 'power',
             ),
         );
+        if (is_array($existingNavigate) && $existingNavigate !== array()) {
+            $device['actions']['onCardClick']['navigate'] = $existingNavigate;
+        }
 
         return $device;
     }

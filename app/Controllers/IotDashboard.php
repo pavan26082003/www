@@ -60,6 +60,48 @@ class IotDashboard extends Security_Controller
             'v8DeviceApiPath' => $this->iotDashboardModel->getV8DeviceApiBaseUrl(),
             'csrfTokenName' => function_exists('csrf_token') ? csrf_token() : '',
             'csrfHash' => function_exists('csrf_hash') ? csrf_hash() : '',
+            'pageMode' => 'home',
+        ));
+    }
+
+    /**
+     * Same dashboard shell, showing the normal models inside one dual device.
+     * Each card opens that model's device UI.
+     */
+    public function dual()
+    {
+        $userId = (int) $this->login_user->id;
+        $isAdmin = !empty($this->login_user->is_admin);
+        $nodeId = trim((string) $this->request->getGet('node_id'));
+        $devices = $this->iotDashboardModel->getDevicesWithLiveStatus($userId, $isAdmin);
+        $parent = $this->iotDashboardModel->findDeviceByNodeId($devices, $nodeId);
+
+        if ($parent === null || empty($parent['is_dual'])) {
+            return redirect()->to(site_url('iot-dashboard'));
+        }
+
+        $cards = $this->iotDashboardModel->buildDualComponentCards($parent);
+        $parentName = trim((string) ($parent['product_name'] ?? $parent['name'] ?? 'Dual model'));
+        if ($parentName === '') {
+            $parentName = 'Dual model';
+        }
+        $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, $isAdmin, $devices);
+
+        return $this->template->rander('iot_dashboard/index', array(
+            'devices' => $cards,
+            'schema' => array(),
+            'accessToken' => $accessToken,
+            'userId' => $userId,
+            'isAdmin' => $isAdmin,
+            'apiBase' => site_url('iot-dashboard/api'),
+            'dashboardUrl' => site_url('iot-dashboard'),
+            'v8ApiPath' => $this->iotDashboardModel->getPublicApiBaseUrl(),
+            'v8DeviceApiPath' => $this->iotDashboardModel->getV8DeviceApiBaseUrl(),
+            'csrfTokenName' => function_exists('csrf_token') ? csrf_token() : '',
+            'csrfHash' => function_exists('csrf_hash') ? csrf_hash() : '',
+            'pageMode' => 'dual',
+            'dualParentName' => $parentName,
+            'dualNodeId' => trim((string) ($parent['node_id'] ?? $nodeId)),
         ));
     }
 
