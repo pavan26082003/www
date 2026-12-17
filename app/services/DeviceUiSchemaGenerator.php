@@ -15,6 +15,8 @@ class DeviceUiSchemaGenerator
     const STORAGE_VERSION = 'split-v1';
     const INLINE_LIMIT = 262144;
     const PART_LIMIT = 32768;
+    /** Full schema JSON stored in LONGTEXT when part files are not writable. */
+    const DB_LIMIT = 4194304;
 
     private static $lastError = '';
     private static $resolvedDirs = [];
@@ -119,6 +121,14 @@ class DeviceUiSchemaGenerator
         self::$lastError = '';
         self::$attemptedDirs = [];
         @set_time_limit(300);
+        // Keep the authored document in MySQL when it fits. Part files are only
+        // for documents above DB_LIMIT, so a non-writable storage directory
+        // does not block Save Changes and does not rewrite schema keys.
+        $whole = self::encodeJson($schema);
+        if (is_string($whole) && $whole !== '' && strlen($whole) <= self::DB_LIMIT) {
+            return $whole;
+        }
+        unset($whole);
         $document = [];
         $parts = [];
         $relativeDir = self::relativeDir($modelno, $nodeId);

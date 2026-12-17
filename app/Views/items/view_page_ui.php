@@ -1443,6 +1443,72 @@ if (!function_exists('view_ui_api_access_is_writable')) {
     }
 }
 
+if (!function_exists('view_ui_component_is_slider')) {
+    function view_ui_component_is_slider($componentType)
+    {
+        $type = strtolower(str_replace(['_', '-'], '', (string) $componentType));
+
+        return $type !== '' && (strpos($type, 'slider') !== false || $type === 'autotriggertimer');
+    }
+}
+
+if (!function_exists('view_ui_slider_display_number')) {
+    /**
+     * Slider thumb uses the API number (min/max/asperui). Protocol hex such as
+     * A1C0060A is not a slider position.
+     */
+    function view_ui_slider_display_number(array $apiMeta, $picked)
+    {
+        $min = isset($apiMeta['minimum']) && is_numeric($apiMeta['minimum']) ? (float) $apiMeta['minimum'] : null;
+        $max = isset($apiMeta['maximum']) && is_numeric($apiMeta['maximum']) ? (float) $apiMeta['maximum'] : null;
+        $decimal = static function ($value) use ($min, $max) {
+            $text = trim((string) $value);
+            if ($text === '' || !preg_match('/^(-?\d+(?:\.\d+)?)(?:\s+\S+)?$/', $text, $match)) {
+                return null;
+            }
+            if (preg_match('/[A-Fa-f]/', $text) && !preg_match('/\s/', $text)) {
+                return null;
+            }
+            $number = (float) $match[1];
+            if ($min !== null && $max !== null && $max > $min && ($number < $min || $number > $max)) {
+                return null;
+            }
+
+            return $number;
+        };
+        foreach ([$picked, $apiMeta['asperui_value'] ?? null, $apiMeta['default'] ?? null] as $candidate) {
+            $number = $decimal($candidate);
+            if ($number !== null) {
+                return (string) (0 + $number);
+            }
+        }
+        $hex = strtoupper((string) preg_replace('/[\s:_-]+/', '', preg_replace('/^0x/i', '', trim((string) $picked))));
+        if ($hex !== '' && preg_match('/^[0-9A-F]+$/', $hex) && preg_match('/[A-F]/', $hex)) {
+            if ($hex === '0A') {
+                return $min !== null ? (string) (0 + $min) : '0';
+            }
+            if (strlen($hex) >= 8 && substr($hex, -2) === '0A') {
+                $hex = substr($hex, -4, 2);
+            } elseif (strlen($hex) > 2) {
+                $hex = substr($hex, -2);
+            }
+            $number = (float) hexdec($hex);
+            if ($min !== null && $max !== null && $max >= $min) {
+                if ($number < $min || $number > $max) {
+                    return (string) (0 + $min);
+                }
+            }
+
+            return (string) (0 + $number);
+        }
+        if ($min !== null) {
+            return (string) (0 + $min);
+        }
+
+        return '';
+    }
+}
+
 if (!function_exists('view_ui_value_looks_like_wire_padding')) {
     function view_ui_value_looks_like_wire_padding($value)
     {
@@ -1578,6 +1644,10 @@ if (!function_exists('view_ui_resolve_component_value')) {
 
         if ($value === '' && is_numeric($apiMeta['minimum'] ?? null)) {
             $value = (string) (0 + $apiMeta['minimum']);
+        }
+
+        if (view_ui_component_is_slider($componentType)) {
+            $value = view_ui_slider_display_number($apiMeta, $value);
         }
 
         if ($value === '') {
@@ -10145,7 +10215,7 @@ if (!function_exists('view_ui_icon')) {
                               $isSendDataParam = preg_replace('/[^a-z0-9]+/', '', strtolower((string) $paramName)) === 'senddata'
                                   || preg_replace('/[^a-z0-9]+/', '', strtolower((string) $displayParamName)) === 'senddata';
                               $showSendModeToggle = !$isReadOnlyProtocol && $isSendDataParam;
-                            ?><?php if ($showSendModeToggle): ?><span class="param-send-field param-component" data-send-input-mode="Hexa"><span class="param-send-mode-wrap" role="radiogroup" aria-label="Send data input mode"><label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="send-mode-<?= esc($paramKey) ?>" value="Hexa" checked> Hexa</label><label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="send-mode-<?= esc($paramKey) ?>" value="Text"> Text</label></span><span class="param-text-input-wrap"><input type="text" class="param-text-input" value="<?= esc($displayParamValue) ?>" aria-label="<?= esc($paramName ?: 'parameter') ?>" placeholder="Enter hex bytes"><button type="button" class="param-send-btn" aria-label="Send <?= esc($paramName ?: 'parameter') ?>"><?= view_ui_icon('send') ?></button></span><span class="param-send-hex-preview">Hex to send: <span class="param-send-hex-preview-value"><?= esc($displayParamValue !== '' ? $displayParamValue : '00') ?></span></span></span><?php else: ?><span class="param-text-input-wrap param-component"><input type="text" class="param-text-input" value="<?= esc($displayParamValue) ?>" readonly aria-label="<?= esc($paramName ?: 'parameter') ?>"><?php if (!$isReadOnlyProtocol): ?><button type="button" class="param-send-btn is-edit-toggle" data-edit-state="idle" aria-label="Edit <?= esc($paramName ?: 'parameter') ?>"><?= view_ui_icon('edit') ?><span>Edit</span></button><?php endif; ?></span><?php endif; ?><?php else: ?><?= $isPower && $displayParamValue === '' ? 'ON' : esc($displayParamValue !== '' ? $displayParamValue : '--') ?><?php endif; ?></span>
+                            ?><?php if ($showSendModeToggle): ?><span class="param-send-field param-component" data-send-input-mode="Hexa"><span class="param-send-mode-wrap" role="radiogroup" aria-label="Send data input mode"><label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="send-mode-<?= esc($paramKey) ?>" value="Hexa" checked> Hexa</label><label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="send-mode-<?= esc($paramKey) ?>" value="Text"> Text</label></span><span class="param-text-input-wrap"><input type="text" class="param-text-input" value="<?= esc($displayParamValue) ?>" aria-label="<?= esc($paramName ?: 'parameter') ?>" placeholder="Enter hex bytes"><button type="button" class="param-send-btn" aria-label="Send <?= esc($paramName ?: 'parameter') ?>"><?= view_ui_icon('send') ?></button></span></span><?php else: ?><span class="param-text-input-wrap param-component"><input type="text" class="param-text-input" value="<?= esc($displayParamValue) ?>" readonly aria-label="<?= esc($paramName ?: 'parameter') ?>"><?php if (!$isReadOnlyProtocol): ?><button type="button" class="param-send-btn is-edit-toggle" data-edit-state="idle" aria-label="Edit <?= esc($paramName ?: 'parameter') ?>"><?= view_ui_icon('edit') ?><span>Edit</span></button><?php endif; ?></span><?php endif; ?><?php else: ?><?= $isPower && $displayParamValue === '' ? 'ON' : esc($displayParamValue !== '' ? $displayParamValue : '--') ?><?php endif; ?></span>
                         </div>
 
                         <?php if ($isPower): ?>
@@ -15945,8 +16015,8 @@ if (!function_exists('view_ui_icon')) {
         props.inputMode = {
           options: ['Hexa', 'Text'],
           value: opts.inputMode === 'Text' ? 'Text' : 'Hexa',
-          encodeTextToHex: true,
-          convertOnSend: true
+          encodeTextToHex: false,
+          convertOnSend: false
         };
       }
       return props;
@@ -17690,8 +17760,7 @@ if (!function_exists('view_ui_icon')) {
         const safeMin = Number.isFinite(min) ? min : 0;
         const safeMax = Number.isFinite(max) ? max : 255;
         const safeStep = Number.isFinite(step) ? step : 1;
-        const numericValue = valueText !== '' ? parseFloat(valueText) : (meta.default !== '' && meta.default != null ? parseFloat(meta.default) : safeMin);
-        const initialValue = Number.isFinite(numericValue) ? numericValue : safeMin;
+        const initialValue = sliderControlNumber(valueText, safeMin, safeMax, meta.default);
         const metaIcon = getParamMetaIcon(card);
         const metaValue = String(card.dataset.sequence || '1');
         const sliderEvents = buildRangeInteractionEvents(binding);
@@ -17970,12 +18039,12 @@ if (!function_exists('view_ui_icon')) {
             fieldProps.inputMode = {
               options: ['Hexa', 'Text'],
               value: inputMode,
-              encodeTextToHex: true,
-              convertOnSend: true
+              encodeTextToHex: false,
+              convertOnSend: false
             };
             fieldProps.hintText = inputMode === 'Text'
-              ? 'Enter text (converted to hex on send)'
-              : 'Enter hex bytes';
+              ? 'Enter text'
+              : 'Enter hex';
           }
           fieldProps.sendButton = buildSendButtonProps(binding, !fieldReadOnly, colors, {
             withInputMode: withInputMode,
@@ -18282,8 +18351,7 @@ if (!function_exists('view_ui_icon')) {
         const safeMin = Number.isFinite(min) ? min : 0;
         const safeMax = Number.isFinite(max) ? max : 255;
         const safeStep = Number.isFinite(step) ? step : 1;
-        const numericValue = valueText !== '' ? parseFloat(valueText) : (meta.default !== '' && meta.default != null ? parseFloat(meta.default) : safeMin);
-        const initialValue = Number.isFinite(numericValue) ? numericValue : safeMin;
+        const initialValue = sliderControlNumber(valueText, safeMin, safeMax, meta.default);
         const catalogEntry = getParameterCatalogEntry(resolvedType);
         const variantConfig = getSliderVariantConfig(resolvedType);
         const sliderProps = {
@@ -18433,7 +18501,7 @@ if (!function_exists('view_ui_icon')) {
         const inputMode = (override && (override.inputMode === 'Text' || override.inputMode === 'text')) ? 'Text' : 'Hexa';
         const textProps = Object.assign({
           hintText: withInputMode
-            ? (inputMode === 'Text' ? 'Enter text (converted to hex on send)' : 'Enter hex bytes')
+            ? (inputMode === 'Text' ? 'Enter text' : 'Enter hex')
             : (meta.default || ''),
           maxLines: 1,
           // Read still shows input+value; Ready/Write also show send.
@@ -18454,8 +18522,8 @@ if (!function_exists('view_ui_icon')) {
           textProps.inputMode = {
             options: ['Hexa', 'Text'],
             value: inputMode,
-            encodeTextToHex: true,
-            convertOnSend: true
+            encodeTextToHex: false,
+            convertOnSend: false
           };
         }
         return Object.assign(base, {
@@ -21445,25 +21513,69 @@ if (!function_exists('view_ui_icon')) {
       }
     }
 
+    /**
+     * Slider position is the API number. Decimal text stays decimal.
+     * A protocol word such as A1C0060A contributes only its data byte when
+     * that byte sits inside min/max; otherwise the range minimum is used.
+     */
+    function sliderControlNumber(raw, min, max, fallback) {
+      const safeMin = Number.isFinite(min) ? min : 0;
+      const safeMax = Number.isFinite(max) && max > safeMin ? max : safeMin;
+      const clamp = function(number) {
+        if (!Number.isFinite(number)) return null;
+        if (safeMax > safeMin) return Math.max(safeMin, Math.min(safeMax, number));
+        return number;
+      };
+      const asDecimal = function(value) {
+        const text = String(value == null ? '' : value).trim();
+        const match = text.match(/^(-?\d+(?:\.\d+)?)(?:\s+\S+)?$/);
+        if (!match) return null;
+        if (/[A-Fa-f]/.test(text) && !/\s/.test(text)) return null;
+        return clamp(parseFloat(match[1]));
+      };
+      const direct = asDecimal(raw);
+      if (direct !== null) return direct;
+      const text = String(raw == null ? '' : raw).trim();
+      const hex = text.replace(/^0x/i, '').replace(/[\s:_-]+/g, '').toUpperCase();
+      if (/^[0-9A-F]+$/.test(hex) && /[A-F]/.test(hex)) {
+        let body = hex;
+        if (body === '0A') return safeMin;
+        if (body.length >= 8 && body.slice(-2) === '0A') body = body.slice(-4, -2);
+        else if (body.length > 2) body = body.slice(-2);
+        const decoded = clamp(parseInt(body, 16));
+        if (decoded !== null) return decoded;
+      }
+      if (fallback !== null && typeof fallback !== 'undefined' && fallback !== '') {
+        const fromFallback = asDecimal(fallback);
+        if (fromFallback !== null) return fromFallback;
+      }
+      return safeMin;
+    }
+
     function resolveRangeInitialValue(card, meta, override, safeMin, safeMax) {
       const valueEl = card ? card.querySelector('.field-value') : null;
-      const overrideValue = override && override.value !== '' && typeof override.value !== 'undefined' ? parseFloat(override.value) : NaN;
-      if (Number.isFinite(overrideValue)) {
-        return Math.max(safeMin, Math.min(safeMax, overrideValue));
+      const overrideValue = override && override.value !== '' && typeof override.value !== 'undefined' ? override.value : '';
+      const fromOverride = sliderControlNumber(overrideValue, safeMin, safeMax, null);
+      const overrideText = String(overrideValue).trim();
+      if (overrideText !== '' && /^-?\d+(\.\d+)?$/.test(overrideText)) {
+        return fromOverride;
       }
-
-      const fromField = valueEl ? parseFloat(String(valueEl.textContent || '').trim()) : NaN;
-      if (Number.isFinite(fromField)) {
-        return Math.max(safeMin, Math.min(safeMax, fromField));
+      const fieldText = valueEl ? String(valueEl.textContent || '').trim() : '';
+      if (/^-?\d+(\.\d+)?$/.test(fieldText)) {
+        return sliderControlNumber(fieldText, safeMin, safeMax, null);
       }
-
-      const defaultFromMeta = meta.default !== null && meta.default !== '' && typeof meta.default !== 'undefined'
-        ? parseFloat(meta.default)
-        : NaN;
-      if (Number.isFinite(defaultFromMeta)) {
-        return Math.max(safeMin, Math.min(safeMax, defaultFromMeta));
+      const defaultText = meta && meta.default !== null && meta.default !== '' && typeof meta.default !== 'undefined'
+        ? String(meta.default).trim()
+        : '';
+      if (/^-?\d+(\.\d+)?$/.test(defaultText)) {
+        return sliderControlNumber(defaultText, safeMin, safeMax, null);
       }
-
+      const asperuiText = meta && meta.asperui_value != null ? String(meta.asperui_value).trim() : '';
+      if (/^-?\d+(\.\d+)?$/.test(asperuiText)) {
+        return sliderControlNumber(asperuiText, safeMin, safeMax, null);
+      }
+      if (overrideText !== '') return sliderControlNumber(overrideText, safeMin, safeMax, meta && meta.default);
+      if (fieldText !== '') return sliderControlNumber(fieldText, safeMin, safeMax, meta && meta.default);
       return safeMin;
     }
 
@@ -21961,7 +22073,7 @@ if (!function_exists('view_ui_icon')) {
         return { ok: false, mode: normalizedMode, userValue: userValue, hex: '00', error: 'Enter a value before sending.' };
       }
       if (normalizedMode === 'text') {
-        return { ok: true, mode: 'text', userValue: userValue, hex: textToHexPayload(userValue), error: '' };
+        return { ok: true, mode: 'text', userValue: userValue, hex: userValue, error: '' };
       }
       const normalized = normalizeHexPayload(userValue);
       return {
@@ -21993,10 +22105,9 @@ if (!function_exists('view_ui_icon')) {
           + '<label class="param-send-mode-option"><input type="radio" class="param-send-mode" name="' + escapeHtml(modeKey) + '" value="Text"' + (selectedMode === 'Text' ? ' checked' : '') + '> Text</label>'
           + '</span>'
           + '<span class="param-text-input-wrap">'
-          + '<input type="text" class="param-text-input" value="' + escapeHtml(current) + '" aria-label="' + label + '" placeholder="' + (selectedMode === 'Text' ? 'Enter text (converted to hex on send)' : 'Enter hex bytes') + '">'
+          + '<input type="text" class="param-text-input" value="' + escapeHtml(current) + '" aria-label="' + label + '" placeholder="' + (selectedMode === 'Text' ? 'Enter text' : 'Enter hex') + '">'
           + '<button type="button" class="param-send-btn" aria-label="Send ' + label + '">' + iconSvg('send') + '</button>'
           + '</span>'
-          + '<span class="param-send-hex-preview">Hex to send: <span class="param-send-hex-preview-value">00</span></span>'
           + '</span>';
       } else {
         valueEl.innerHTML = '<span class="param-text-input-wrap param-component">'
@@ -22071,7 +22182,6 @@ if (!function_exists('view_ui_icon')) {
       }
 
       const fieldRoot = valueEl.querySelector('.param-send-field') || valueEl;
-      const previewValue = valueEl.querySelector('.param-send-hex-preview-value');
       const modeRadios = valueEl.querySelectorAll('.param-send-mode');
 
       const getSelectedMode = function() {
@@ -22079,21 +22189,11 @@ if (!function_exists('view_ui_icon')) {
         return checked ? checked.value : selectedMode;
       };
 
-      const updateHexPreview = function() {
-        if (!previewValue) return;
-        const resolved = resolveSendDataHexFromMode(input.value, getSelectedMode());
-        previewValue.textContent = resolved.hex || '00';
-        previewValue.classList.toggle('is-invalid', !resolved.ok);
-      };
-
       const syncModeUi = function() {
         const mode = getSelectedMode();
         if (fieldRoot && fieldRoot.dataset) fieldRoot.dataset.sendInputMode = mode;
         getComponentOverride(card.dataset.paramKey).inputMode = mode;
-        input.placeholder = mode === 'Text'
-          ? 'Enter text (converted to hex on send)'
-          : 'Enter hex bytes';
-        updateHexPreview();
+        input.placeholder = mode === 'Text' ? 'Enter text' : 'Enter hex';
       };
 
       modeRadios.forEach(function(radio) {
@@ -22105,26 +22205,30 @@ if (!function_exists('view_ui_icon')) {
 
       input.addEventListener('input', function() {
         valueEl.dataset.liveValue = input.value;
-        updateHexPreview();
         generateSchema();
       });
       const commit = function(options) {
         const opts = options || {};
         let nextValue = input.value;
         if (opts.convertForSend && showSendModeToggle) {
-          const resolved = resolveSendDataHexFromMode(input.value, getSelectedMode());
-          updateHexPreview();
-          if (!resolved.ok) {
-            window.alert(resolved.error || 'Invalid send data value.');
-            return false;
+          const mode = getSelectedMode();
+          if (String(mode).toLowerCase() === 'text') {
+            if (!String(input.value).trim()) {
+              window.alert('Enter a value before sending.');
+              return false;
+            }
+            nextValue = input.value;
+          } else {
+            const normalized = normalizeHexPayload(input.value);
+            if (!normalized.ok) {
+              window.alert(normalized.error || 'Hex mode only accepts 0-9 and A-F.');
+              return false;
+            }
+            nextValue = normalized.hex;
           }
-          nextValue = resolved.hex;
-          // Keep the typed text when Text mode is selected; send the hex payload value.
           valueEl.dataset.liveValue = nextValue;
-          valueEl.dataset.sendHexValue = nextValue;
           getComponentOverride(card.dataset.paramKey).value = nextValue;
-          getComponentOverride(card.dataset.paramKey).inputMode = getSelectedMode();
-          getComponentOverride(card.dataset.paramKey).sendHexValue = nextValue;
+          getComponentOverride(card.dataset.paramKey).inputMode = mode;
           generateSchema();
           return true;
         }

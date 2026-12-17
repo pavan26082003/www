@@ -32,7 +32,7 @@ class IotDashboard extends Security_Controller
         if ($schema !== array()) {
             try {
                 $builder = new \App\Libraries\IotSduiSchemaBuilder();
-                $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, $isAdmin, $devices);
+                $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, false, $devices);
                 $allNodes = array();
                 $nodesPayload = $this->iotDashboardModel->getAllNodesStatus($userId, $accessToken);
                 if (!empty($nodesPayload['all_nodes']) && is_array($nodesPayload['all_nodes'])) {
@@ -46,7 +46,7 @@ class IotDashboard extends Security_Controller
             }
         }
 
-        $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, $isAdmin, $devices);
+        $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, false, $devices);
 
         return $this->template->rander('iot_dashboard/index', array(
             'devices' => $devices,
@@ -81,11 +81,31 @@ class IotDashboard extends Security_Controller
         }
 
         $cards = $this->iotDashboardModel->buildDualComponentCards($parent);
-        $parentName = trim((string) ($parent['product_name'] ?? $parent['name'] ?? 'Dual model'));
+        $parentName = trim((string) ($parent['dual_page_title'] ?? ''));
+        if ($parentName === '') {
+            $parentName = trim((string) ($parent['product_name'] ?? $parent['name'] ?? ''));
+        }
+        if ($parentName === '' || strtolower(trim((string) ($parent['dual_pair_source'] ?? ''))) === 'hardware') {
+            $labels = array();
+            foreach ($cards as $card) {
+                if (!is_array($card)) {
+                    continue;
+                }
+                $label = trim((string) ($card['product_name'] ?? $card['name'] ?? $card['model_name'] ?? ''));
+                if ($label !== '' && !in_array($label, $labels, true)) {
+                    $labels[] = $label;
+                }
+            }
+            if (count($labels) >= 2) {
+                $parentName = $labels[0] . ' + ' . $labels[1];
+            } elseif ($parentName === '' && count($labels) === 1) {
+                $parentName = $labels[0];
+            }
+        }
         if ($parentName === '') {
             $parentName = 'Dual model';
         }
-        $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, $isAdmin, $devices);
+        $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, false, $devices);
 
         return $this->template->rander('iot_dashboard/index', array(
             'devices' => $cards,
@@ -113,7 +133,7 @@ class IotDashboard extends Security_Controller
         if ($action === 'devices') {
             $devices = $this->iotDashboardModel->getDevicesWithLiveStatus($userId, $isAdmin);
             $stats = $this->iotDashboardModel->countDeviceStats($devices);
-            $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, $isAdmin, $devices);
+            $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, false, $devices);
             return $this->jsonResponse(array(
                 'success' => true,
                 'user_id' => $userId,
@@ -122,7 +142,7 @@ class IotDashboard extends Security_Controller
                 'total' => $stats['total'],
                 'online' => $stats['online'],
                 'offline' => $stats['offline'],
-                'node_ids' => $this->iotDashboardModel->getNodeIdsForUser($userId, $isAdmin),
+                'node_ids' => $this->iotDashboardModel->getNodeIdsForUser($userId, false),
                 'devices' => $devices,
             ));
         }
@@ -339,7 +359,7 @@ class IotDashboard extends Security_Controller
         if ($action === 'nodes-status') {
             $devices     = $this->iotDashboardModel->getDevicesForUser($userId, $isAdmin);
             // Token must NOT come from a GET query param — resolve it from the session-bound user.
-            $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, $isAdmin, $devices);
+            $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, false, $devices);
             $payload     = $this->iotDashboardModel->getAllNodesStatus($userId, $accessToken);
             return $this->jsonResponse($payload, !empty($payload['success']) ? 200 : 500);
         }

@@ -1758,7 +1758,7 @@ private function modelHasV2ApiConfigs($modelno)
  * Same envelope: { node_details, nodes } (+ v2_node_details alias).
  * Built from V2 tables + handlers, with auto_get_nodes_params live overlay.
  */
-public function buildV2TestNodesPayload($nodeId = '', $modelNo = '')
+public function buildV2TestNodesPayload($nodeId = '', $modelNo = '', array $options = [])
 {
     @ini_set('memory_limit', '1024M');
     try {
@@ -1805,7 +1805,8 @@ public function buildV2TestNodesPayload($nodeId = '', $modelNo = '')
         $info = null;
         $buildError = '';
         try {
-            $info = $this->getDeviceUiInfo($modelNo, $nodeId);
+            $infoOptions = !empty($options['skipRemote']) ? ['skipRemote' => true] : [];
+            $info = $this->getDeviceUiInfo($modelNo, $nodeId, $infoOptions);
         } catch (\Throwable $exception) {
             $buildError = $exception->getMessage();
             log_message('error', 'buildV2TestNodesPayload getDeviceUiInfo failed: ' . $buildError);
@@ -1845,10 +1846,13 @@ public function buildV2TestNodesPayload($nodeId = '', $modelNo = '')
                 : []);
 
         // Overlay live human values from auto_get_nodes_params (same source the app polls).
-        try {
-            $deviceConfig = $this->overlayDeviceUiAutoGetParams($deviceConfig, $nodeId);
-        } catch (\Throwable $exception) {
-            log_message('error', 'buildV2TestNodesPayload auto_get overlay failed: ' . $exception->getMessage());
+        // Studio open passes skipRemote so this HTTP call does not block the page.
+        if (empty($options['skipRemote'])) {
+            try {
+                $deviceConfig = $this->overlayDeviceUiAutoGetParams($deviceConfig, $nodeId);
+            } catch (\Throwable $exception) {
+                log_message('error', 'buildV2TestNodesPayload auto_get overlay failed: ' . $exception->getMessage());
+            }
         }
         try {
             $deviceConfig = $this->enrichV2DeviceConfigDisplayValues($deviceConfig);
@@ -4317,7 +4321,7 @@ public function saveDeviceUiSchema($modelno, array $schema)
     }
 
     $schemaJson = DeviceUiSchemaGenerator::package((string) $modelno, (string) $nodeId, $schema);
-    if (!is_string($schemaJson) || $schemaJson === '' || strlen($schemaJson) > DeviceUiSchemaGenerator::INLINE_LIMIT) {
+    if (!is_string($schemaJson) || $schemaJson === '' || strlen($schemaJson) > DeviceUiSchemaGenerator::DB_LIMIT) {
         $detail = trim(DeviceUiSchemaGenerator::lastError());
         $this->deviceUiSaveError = $detail !== ''
             ? $detail

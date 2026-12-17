@@ -229,8 +229,17 @@ if ($schemaUpdatedAtEarly !== '') {
 
 $schemaCacheKey = '';
 $cachedBody = null;
-if ($schemaUpdatedAtEarly !== '') {
-    $schemaCacheKey = efactor_schema_cache_key([
+// Read and write must use this same list. A shorter write key never hit this lookup.
+$efactorSchemaCacheParts = static function ($updatedAt) use (
+    $requestedModelNo,
+    $requestedNodeId,
+    $deliveryMode,
+    $part,
+    $page_no,
+    $wantCompact,
+    $schemaAppearanceMode
+) {
+    return [
         'api_schema',
         $requestedModelNo,
         $requestedNodeId,
@@ -238,11 +247,17 @@ if ($schemaUpdatedAtEarly !== '') {
         $part,
         $page_no,
         $wantCompact ? 'compact-v1' : 'full',
-        $schemaUpdatedAtEarly,
+        $updatedAt,
         'frame-index-v2',
         'legacy-contract-2026-11-27',
         'appearance-' . $schemaAppearanceMode,
-    ]);
+        'page-slice-v1',
+        'skip-live-nodes-v1',
+    ];
+};
+
+if ($schemaUpdatedAtEarly !== '') {
+    $schemaCacheKey = efactor_schema_cache_key($efactorSchemaCacheParts($schemaUpdatedAtEarly));
     // 10 minutes: layout rarely changes; a sync or Studio save bumps updated_at and misses cache.
     $cachedBody = efactor_schema_cache_get($schemaCacheKey, 600);
 }
@@ -435,7 +450,8 @@ $efactor_finalize_schema_response = static function (array $row, array $decoded)
                 $decoded,
                 $requestedModelNo,
                 $resolvedNodeId,
-                $schemaUserId
+                $schemaUserId,
+                ['skipLiveNodes' => true]
             );
         } else {
             error_log('v8 schema normalize skipped: DeviceUiSchemaNormalizer class not available'
@@ -518,10 +534,16 @@ $efactor_finalize_schema_response = static function (array $row, array $decoded)
     $payload = [
         'status' => true,
         'message' => $message,
+        // Same number as data.schema_json.schemaRevision. Top-level so the app
+        // can compare layout version without walking the control tree.
+        'schemaRevision' => $revision,
+        'revision' => $revision,
         'data' => $row,
     ];
     // Envelope-only fields for optimized clients. Older apps ignore unknown keys.
-    // Default full responses stay {status,message,data} with complete schema_json.
+    // schemaRevision / revision are always present. part and paging are added
+    // only for part=meta and page_no requests. A request with neither still
+    // returns the complete schema_json.
     if ($activeMode !== 'full') {
         $payload['part'] = $activeMode;
         if (is_array($paging)) {
@@ -608,17 +630,7 @@ if (!$servedFromCache) {
 
     // Refresh cache key if ensure/sync bumped updated_at.
     if ($schemaUpdatedAt !== '') {
-        $schemaCacheKey = efactor_schema_cache_key([
-            'api_schema',
-            $requestedModelNo,
-            $requestedNodeId,
-            $deliveryMode,
-            $part,
-            $page_no,
-            $wantCompact ? 'compact-v1' : 'full',
-            $schemaUpdatedAt,
-            'frame-index-v2',
-        ]);
+        $schemaCacheKey = efactor_schema_cache_key($efactorSchemaCacheParts($schemaUpdatedAt));
         efactor_schema_cache_set($schemaCacheKey, $body);
     }
 }
@@ -645,7 +657,18 @@ if (!is_string($etagSource)) {
 }
 $etag = '"' . substr(hash('sha256', $etagSource), 0, 32) . '"';
 unset($etagSource);
+// ETag is the hash of this response body, so page_no=1 and page_no=2 differ.
+// A later request for the same page with If-None-Match returns 304.
 header('ETag: ' . $etag);
+$schemaRevisionHeader = function_exists('efactor_schema_revision')
+    ? (int) efactor_schema_revision($schemaUpdatedAt)
+    : 0;
+if ($schemaRevisionHeader > 0) {
+    header('X-Schema-Revision: ' . $schemaRevisionHeader);
+}
+if ($deliveryMode !== 'full' && $deliveryMode !== '') {
+    header('X-Schema-Part: ' . $deliveryMode);
+}
 if ($schemaUpdatedAt !== '') {
     $modified = strtotime($schemaUpdatedAt);
     if ($modified) {

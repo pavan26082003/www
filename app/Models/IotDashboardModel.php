@@ -138,9 +138,22 @@ class IotDashboardModel
             return $this->profileDeviceListCache[$userId];
         }
 
-        $localDevices = $this->attachDualModels($this->localDevicesWithLiveStatus($userId, $isAdmin, $accessToken));
+        // The dashboard list is this login's products. An admin flag must not
+        // dump every account in efactorproduct.
+        $isAdmin = false;
+        if ($userId > 0) {
+            $shared = $this->devicesFromSharedIotApi($userId, $accessToken);
+            if ($shared !== null) {
+                $this->profileDeviceListCache[$userId] = $shared;
+                return $shared;
+            }
+        }
+
+        $localDevices = $this->localDevicesWithLiveStatus($userId, $isAdmin, $accessToken);
+        $localDevices = $this->enrichDualFlagsFromDb($localDevices);
         $remoteNodes = $this->fetchProfileNodesFromNewApi($userId, $accessToken, $localDevices);
         if ($remoteNodes === array()) {
+            $localDevices = $this->attachDualModels($localDevices);
             if ($userId > 0) {
                 $this->profileDeviceListCache[$userId] = $localDevices;
             }
@@ -149,7 +162,9 @@ class IotDashboardModel
 
         $devices = $this->devicesFromRemoteNodes($remoteNodes, $userId);
         $devices = (new \App\Libraries\IotSduiSchemaBuilder())->hydrateDevices($devices, $this->getPublicApiBaseUrl());
-        $devices = $this->mergeLocalDualDevices($devices, $localDevices);
+        // Live status updates matching rows. Owned products missing from that payload stay on the list.
+        $devices = $this->mergeRemoteLiveStatus($localDevices, $devices);
+        $devices = $this->enrichDualFlagsFromDb($devices);
         $devices = $this->attachDualModels($devices);
         $devices = $this->sortDevicesOnlineFirst($devices);
         if ($userId > 0) {
@@ -157,6 +172,131 @@ class IotDashboardModel
         }
 
         return $devices;
+    }
+
+    /**
+     * Same rows the app gets from v8/iot_api_creation.php?action=get_iot_devices.
+     * Phone/email owned rows that the token query misses are appended.
+     * Null means the shared query could not run, so the caller keeps its own list.
+     *
+     * @return array<int, array<string, mixed>>|null
+     */
+    private function devicesFromSharedIotApi(int $userId, string $accessToken): ?array
+    {
+        $this->loadSharedIotApi();
+        if (!function_exists('iot_devices_with_live_status')) {
+            return null;
+        }
+
+        if ($accessToken === '') {
+            $accessToken = $this->getSavedAccessToken($userId, false);
+        }
+        if ($accessToken === '') {
+            return null;
+        }
+
+        $mysqli = $this->getMysqliConnection();
+        if (!$mysqli instanceof \mysqli) {
+            return null;
+        }
+
+        try {
+            $shared = iot_devices_with_live_status($mysqli, $accessToken);
+        } catch (\Throwable $e) {
+            log_message('error', 'IoT shared device list failed: ' . $e->getMessage());
+            return null;
+        }
+        if (!is_array($shared)) {
+            return null;
+        }
+
+        $devices = array();
+        $seen = array();
+        foreach ($shared as $device) {
+            if (!is_array($device)) {
+                continue;
+            }
+            $devices[] = $device;
+            $this->rememberDeviceNodeKeys($seen, $device);
+        }
+
+        foreach ($this->getDevicesForUser($userId, false) as $device) {
+            if (!is_array($device)) {
+                continue;
+            }
+            $key = $this->deviceNodeKey($device['node_id'] ?? '');
+            if ($key !== '' && isset($seen[$key])) {
+                continue;
+            }
+            $devices[] = $device;
+            $this->rememberDeviceNodeKeys($seen, $device);
+        }
+
+        if (count($devices) !== count($shared)) {
+            $devices = $this->attachDualModels($devices);
+            $devices = $this->sortDevicesOnlineFirst($devices);
+        }
+
+        return array_values($devices);
+    }
+
+    /**
+     * Load v8/iot_api_creation.php for function reuse. Its library return
+     * must not cancel the caller, so this method does nothing after the include.
+     */
+    private function loadSharedIotApi(): void
+    {
+        if (function_exists('iot_devices_with_live_status')) {
+            return;
+        }
+        if (!defined('IOT_API_LIBRARY_ONLY')) {
+            define('IOT_API_LIBRARY_ONLY', true);
+        }
+        $library = rtrim((string) (defined('FCPATH') ? FCPATH : dirname(__DIR__, 2) . DIRECTORY_SEPARATOR), '/\\')
+            . DIRECTORY_SEPARATOR . 'v8' . DIRECTORY_SEPARATOR . 'iot_api_creation.php';
+        if (is_file($library)) {
+            require_once $library;
+        }
+    }
+
+    /**
+     * @param array<string, bool> $seen
+     * @param array<string, mixed> $device
+     */
+    private function rememberDeviceNodeKeys(array &$seen, array $device): void
+    {
+        $this->rememberOneNodeKey($seen, $device['node_id'] ?? '');
+        $components = $device['dual_components'] ?? array();
+        if (!is_array($components)) {
+            return;
+        }
+        foreach ($components as $component) {
+            if (is_array($component)) {
+                $this->rememberOneNodeKey($seen, $component['node_id'] ?? '');
+            }
+        }
+    }
+
+    /**
+     * @param array<string, bool> $seen
+     */
+    private function rememberOneNodeKey(array &$seen, $nodeId): void
+    {
+        $key = $this->deviceNodeKey($nodeId);
+        if ($key !== '') {
+            $seen[$key] = true;
+        }
+    }
+
+    private function deviceNodeKey($nodeId): string
+    {
+        $nodeId = strtolower(trim((string) $nodeId));
+        if ($nodeId === '') {
+            return '';
+        }
+        $plain = preg_replace('/^socket_/i', '', $nodeId);
+
+        return is_string($plain) && $plain !== '' ? $plain : $nodeId;
     }
 
     /**
@@ -660,38 +800,142 @@ class IotDashboardModel
     }
 
     /**
-     * Keep a locally stored dual-model device when live node status does not list it.
+     * Copy live online/power onto this profile's products.
+     * Nodes that are not on the profile stay off the list.
      *
-     * @param array<int, array<string, mixed>> $remoteDevices
      * @param array<int, array<string, mixed>> $localDevices
+     * @param array<int, array<string, mixed>> $remoteDevices
      * @return array<int, array<string, mixed>>
      */
-    private function mergeLocalDualDevices(array $remoteDevices, array $localDevices): array
+    private function mergeRemoteLiveStatus(array $localDevices, array $remoteDevices): array
     {
-        $seen = array();
-        foreach ($remoteDevices as $device) {
+        $byNode = array();
+        foreach ($localDevices as $index => $device) {
             if (!is_array($device)) {
                 continue;
             }
             $key = strtolower(trim((string) ($device['node_id'] ?? '')));
-            if ($key !== '') {
-                $seen[$key] = true;
+            if ($key === '' || isset($byNode[$key])) {
+                continue;
+            }
+            $byNode[$key] = $index;
+        }
+
+        foreach ($remoteDevices as $remote) {
+            if (!is_array($remote)) {
+                continue;
+            }
+            $key = strtolower(trim((string) ($remote['node_id'] ?? '')));
+            if ($key === '') {
+                continue;
+            }
+
+            if (!isset($byNode[$key]) || !is_array($localDevices[$byNode[$key]] ?? null)) {
+                continue;
+            }
+
+            $index = $byNode[$key];
+            $online = !empty($remote['online']);
+            $power = !empty($remote['powerOn']) || !empty($remote['power']);
+            $localDevices[$index]['online'] = $online;
+            $localDevices[$index]['internet'] = $online ? 'true' : 'false';
+            $localDevices[$index]['status'] = $online ? 'Online' : 'Offline';
+            $localDevices[$index]['power'] = $power;
+            $localDevices[$index]['powerOn'] = $power;
+            if ($this->deviceLabel($localDevices[$index]) === '' && $this->deviceLabel($remote) !== '') {
+                $label = $this->deviceLabel($remote);
+                $localDevices[$index]['product_name'] = $label;
+                $localDevices[$index]['name'] = $label;
             }
         }
 
-        foreach ($localDevices as $device) {
-            if (!is_array($device) || empty($device['is_dual'])) {
+        return $localDevices;
+    }
+
+    /**
+     * Fill dual_mode/dual_id from efactorproduct for any device missing those flags.
+     * Dynamic by node_id — no hardcoded pairs.
+     *
+     * @param array<int, mixed> $devices
+     * @return array<int, mixed>
+     */
+    private function enrichDualFlagsFromDb(array $devices): array
+    {
+        $need = array();
+        foreach ($devices as $device) {
+            if (!is_array($device)) {
+                continue;
+            }
+            $nodeId = trim((string) ($device['node_id'] ?? ''));
+            if ($nodeId === '') {
+                continue;
+            }
+            $mode = trim((string) ($device['dual_mode'] ?? ''));
+            $dualId = trim((string) ($device['dual_id'] ?? ''));
+            if ($mode !== '' && $dualId !== '') {
+                continue;
+            }
+            $need[strtolower($nodeId)] = $nodeId;
+        }
+
+        if ($need === array()) {
+            return $devices;
+        }
+
+        $nodeIds = array_values($need);
+        $flagsByNode = array();
+        foreach (array_chunk($nodeIds, 80) as $chunk) {
+            $placeholders = implode(',', array_fill(0, count($chunk), '?'));
+            try {
+                $rows = $this->db->query(
+                    "SELECT node_id, dual_mode, dual_id
+                     FROM efactorproduct
+                     WHERE node_id IN ({$placeholders})
+                     ORDER BY id DESC",
+                    $chunk
+                )->getResultArray();
+            } catch (\Throwable $e) {
+                log_message('error', 'IoT enrichDualFlagsFromDb failed: ' . $e->getMessage());
+                return $devices;
+            }
+            foreach ($rows as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $key = strtolower(trim((string) ($row['node_id'] ?? '')));
+                if ($key === '' || isset($flagsByNode[$key])) {
+                    continue;
+                }
+                $flagsByNode[$key] = array(
+                    'dual_mode' => trim((string) ($row['dual_mode'] ?? '')),
+                    'dual_id' => trim((string) ($row['dual_id'] ?? '')),
+                );
+            }
+        }
+
+        if ($flagsByNode === array()) {
+            return $devices;
+        }
+
+        foreach ($devices as $index => $device) {
+            if (!is_array($device)) {
                 continue;
             }
             $key = strtolower(trim((string) ($device['node_id'] ?? '')));
-            if ($key === '' || isset($seen[$key])) {
+            if ($key === '' || !isset($flagsByNode[$key])) {
                 continue;
             }
-            $remoteDevices[] = $device;
-            $seen[$key] = true;
+            $flags = $flagsByNode[$key];
+            if (trim((string) ($device['dual_mode'] ?? '')) === '' && $flags['dual_mode'] !== '') {
+                $devices[$index]['dual_mode'] = $flags['dual_mode'];
+            }
+            if (trim((string) ($device['dual_id'] ?? '')) === '' && $flags['dual_id'] !== '') {
+                $devices[$index]['dual_id'] = $flags['dual_id'];
+                $devices[$index]['dual_peer_node_id'] = $flags['dual_id'];
+            }
         }
 
-        return $remoteDevices;
+        return $devices;
     }
 
     /**
@@ -752,8 +996,8 @@ class IotDashboardModel
     }
 
     /**
-     * Dashboard cards for the normal models linked inside one dual device.
-     * Online and power stay on the parent node. A click opens that model's UI.
+     * Dashboard cards for models inside one dual device.
+     * Vendor duals reuse the parent node. Hardware dual_mode pairs use each peer's node_id.
      *
      * @param array<string, mixed> $parent
      * @return array<int, array<string, mixed>>
@@ -763,11 +1007,12 @@ class IotDashboardModel
         $components = isset($parent['dual_components']) && is_array($parent['dual_components'])
             ? $parent['dual_components']
             : array();
-        $nodeId = trim((string) ($parent['node_id'] ?? ''));
-        $online = !empty($parent['online']);
-        $power = !empty($parent['powerOn']) || !empty($parent['power']);
+        $parentNodeId = trim((string) ($parent['node_id'] ?? ''));
+        $parentOnline = !empty($parent['online']);
+        $parentPower = !empty($parent['powerOn']) || !empty($parent['power']);
         $parentBrand = trim((string) ($parent['brand_name'] ?? $parent['brandName'] ?? ''));
         $parentLogo = trim((string) ($parent['brand_logo'] ?? $parent['brandLogo'] ?? ''));
+        $isHardwarePair = strtolower(trim((string) ($parent['dual_pair_source'] ?? ''))) === 'hardware';
         $cards = array();
 
         foreach ($components as $component) {
@@ -781,36 +1026,68 @@ class IotDashboardModel
             $modelName = trim((string) ($component['model_name'] ?? ''));
             $modelNumber = trim((string) ($component['model_number'] ?? ''));
             $modelNo = $modelNumber !== '' ? $modelNumber : $modelName;
-            $label = $modelName !== '' ? $modelName : ($modelNo !== '' ? $modelNo : 'Device');
+            $label = trim((string) ($component['description'] ?? ''));
+            if ($label === '') {
+                $label = trim((string) ($component['slot_label'] ?? ''));
+            }
+            if ($label === '') {
+                $label = $modelName !== '' ? $modelName : ($modelNo !== '' ? $modelNo : 'Device');
+            }
             $brand = trim((string) ($component['brand'] ?? ''));
             if ($brand === '') {
                 $brand = $parentBrand !== '' ? $parentBrand : 'Efactor';
             }
             $category = trim((string) ($component['category'] ?? ''));
+            $brandLogo = trim((string) ($component['brand_logo'] ?? ''));
+            if ($brandLogo === '' && $parentLogo !== '' && ($brand === '' || strcasecmp($brand, $parentBrand) === 0)) {
+                $brandLogo = $parentLogo;
+            }
             $logo = trim((string) ($component['model_logo'] ?? ''));
             $image = $logo;
             if ($image !== '' && !preg_match('#^https?://#i', $image) && strpos($image, '/') === false) {
                 $image = 'files/model_logo/' . $image;
             }
 
+            $nodeId = trim((string) ($component['node_id'] ?? ''));
+            if ($nodeId === '') {
+                $nodeId = $parentNodeId;
+            }
+            $online = array_key_exists('online', $component)
+                ? !empty($component['online'])
+                : $parentOnline;
+            $power = array_key_exists('power', $component)
+                ? !empty($component['power'])
+                : $parentPower;
+            $status = trim((string) ($component['status'] ?? ''));
+            if ($status === '') {
+                $status = $online ? 'Online' : 'Offline';
+            }
+
             $card = $this->normalizeDevice(array(
-                'id' => 'dual-component-' . $componentId,
+                'id' => 'dual-component-' . $componentId . ($nodeId !== '' ? '-' . substr(md5($nodeId), 0, 8) : ''),
                 'user_id' => $parent['user_id'] ?? null,
                 'node_id' => $nodeId,
                 'name' => $label,
-                'device_type' => $category !== '' ? $category : $label,
+                'device_type' => $category,
                 'vendor_name' => $brand,
                 'internet' => $online ? 'true' : 'false',
                 'power' => $power ? 'true' : 'false',
                 'model_name' => $modelName,
                 'model_number' => $modelNumber,
-                'brand_logo' => $parentLogo,
+                'brand_logo' => $brandLogo,
                 'product_image' => $image,
+                'dual_mode' => $isHardwarePair ? 'enable' : '',
+                'dual_id' => $isHardwarePair ? $parentNodeId : '',
             ));
+            $card['status'] = $status;
+            $card['online'] = $online;
+            $card['power'] = $power;
+            $card['powerOn'] = $power;
             $card['is_dual'] = false;
             $card['is_dual_component'] = true;
             $card['model_type'] = 'normal';
             $card['dual_model_id'] = (int) ($parent['dual_model_id'] ?? 0);
+            $card['dual_pair_source'] = (string) ($parent['dual_pair_source'] ?? '');
             $card['dual_components'] = array();
             $card['component_id'] = $componentId;
             $card['slot_no'] = (int) ($component['slot_no'] ?? 0);
@@ -2686,6 +2963,8 @@ class IotDashboardModel
                 p.category_id,
                 p.vendor_id,
                 p.access_token,
+                p.dual_mode,
+                p.dual_id,
                 p.brand_logo AS device_brand_logo,
                 (
                     SELECT pc.name
@@ -2717,6 +2996,10 @@ class IotDashboardModel
                              OR LOWER(TRIM(vp.modelno)) = LOWER(TRIM(p.model_number))
                              OR LOWER(TRIM(vp.modelname)) = LOWER(TRIM(p.model_number))
                              OR LOWER(TRIM(vp.modelno)) = LOWER(TRIM(p.model_name))
+                             OR LOWER(REPLACE(TRIM(vp.modelname), ' ', '')) = LOWER(REPLACE(TRIM(p.model_name), ' ', ''))
+                             OR LOWER(REPLACE(TRIM(vp.modelno), ' ', '')) = LOWER(REPLACE(TRIM(p.model_number), ' ', ''))
+                             OR LOWER(REPLACE(TRIM(vp.modelname), ' ', '')) = LOWER(REPLACE(TRIM(p.model_number), ' ', ''))
+                             OR LOWER(REPLACE(TRIM(vp.modelno), ' ', '')) = LOWER(REPLACE(TRIM(p.model_name), ' ', ''))
                              OR LOWER(TRIM(vp.description)) = LOWER(TRIM(p.name))
                              OR LOWER(TRIM(vp.description)) = LOWER(TRIM(p.device_type))
                              OR LOWER(TRIM(vp.modelname)) = LOWER(TRIM(p.name))

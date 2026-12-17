@@ -66,14 +66,30 @@ class IotDeviceNormalizer
             'actions' => array(
                 'actions.onCardClick'   => 'POST device_card_click with node_id',
                 'actions.onPowerToggle' => 'POST device_power_toggle with node_id',
-                'actions.onCardClick.navigate' => 'Set only when is_dual is true. type dualDevices, with node_id and dual_model_id.',
+                'actions.onCardClick.navigate' => 'Set only when is_dual is true. type dualDevices, with node_id (and dual_model_id for vendor duals, dual_peer_node_id for hardware pairs).',
             ),
             'dual' => array(
-                'is_dual'          => 'True when this device model is a dual vendor product',
+                'is_dual'          => 'True for hardware dual_mode pairs or vendor dual products',
                 'model_type'       => 'dual or normal',
-                'dual_model_id'    => 'vendorproducts id of the dual model. 0 for a normal device',
-                'dual_components'  => 'Normal models inside the dual model. Each item has id, slot_no, model_number, and ui_path',
-                'dual_components[].ui_path' => 'Web device UI for that component: items/view_page_ui/{id}?modelno=&node_id=',
+                'dual_mode'        => 'Raw efactorproduct.dual_mode (enable when hardware dual)',
+                'dual_id'          => 'Peer node_id from efactorproduct.dual_id',
+                'dual_peer_node_id'=> 'Resolved peer node_id for hardware pairs',
+                'dual_pair_source' => 'hardware or vendor',
+                'dual_model_id'    => 'vendorproducts id of the dual model. 0 for hardware pairs / normal devices',
+                'dual_components'  => 'Paired models/devices ordered by slot_no',
+                'dual_components[].id' => 'Component / vendorproduct id',
+                'dual_components[].slot_no' => 'Display order (1, 2, …)',
+                'dual_components[].slot_label' => 'Short slot label e.g. Model 1 / Model 2',
+                'dual_components[].description' => 'Unique card title for selection screen (may include slot + short node suffix when models match)',
+                'dual_components[].node_id' => 'Peer hardware node_id for this model',
+                'dual_components[].model_name' => 'Model display name',
+                'dual_components[].model_number' => 'Model number used to open device UI (preferred)',
+                'dual_components[].online' => 'Boolean live online state for this peer node',
+                'dual_components[].status' => 'Online or Offline label for card status text',
+                'dual_components[].power' => 'Boolean power state for this peer node',
+                'dual_components[].brand' => 'Brand label',
+                'dual_components[].model_logo' => 'Optional image path/url',
+                'dual_components[].ui_path' => 'Optional web-only helper path. Native app should open by model_number + node_id instead',
             ),
         );
     }
@@ -86,13 +102,13 @@ class IotDeviceNormalizer
         $online      = self::isOnline($row['internet'] ?? null);
         $power       = self::isPowerOn($row['power'] ?? null);
         $productType = self::cleanText($row['device_type'] ?? '');
-        $displayName = self::cleanText($row['name'] ?? '');
+        $modelName   = self::cleanText($row['model_name'] ?? '');
+        $displayName = self::displayName(self::cleanText($row['name'] ?? ''), $productType, $modelName);
         $brandName   = self::cleanText($row['brand_name'] ?? $row['vendor_name'] ?? $row['vendor_type'] ?? '');
         $brandLogo   = trim((string) ($row['brand_logo'] ?? $row['device_brand_logo'] ?? ''));
         if ($brandLogo === '') {
             $brandLogo = self::probeBrandLogoFile($brandName);
         }
-        $modelName   = self::cleanText($row['model_name'] ?? '');
         $modelNumber = self::cleanText($row['model_number'] ?? '');
         $modelId     = $modelNumber !== '' ? $modelNumber : $modelName;
         $productId   = (string) ($row['id'] ?? '');
@@ -143,6 +159,10 @@ class IotDeviceNormalizer
             'moduleType'   => $moduleType,
             'gatewayId'    => $gatewayId,
             'isAdded'      => $isAdded,
+
+            'dual_mode'    => self::sanitizeDbValue($row['dual_mode'] ?? ''),
+            'dual_id'      => self::sanitizeDbValue($row['dual_id'] ?? ''),
+            'dual_peer_node_id' => self::sanitizeDbValue($row['dual_id'] ?? ''),
 
             'node' => array(
                 'node_id'     => $nodeId,
@@ -195,6 +215,20 @@ class IotDeviceNormalizer
         $device['isAdded'] = $isAdded;
         $device['moduleType'] = $moduleType;
         $device['access_token'] = self::sanitizeDbValue($device['access_token'] ?? '');
+        // Preserve hardware dual flags through hydrate/finalize (do not drop them).
+        if (!isset($device['dual_mode'])) {
+            $device['dual_mode'] = '';
+        } else {
+            $device['dual_mode'] = self::sanitizeDbValue($device['dual_mode']);
+        }
+        if (!isset($device['dual_id'])) {
+            $device['dual_id'] = '';
+        } else {
+            $device['dual_id'] = self::sanitizeDbValue($device['dual_id']);
+        }
+        if (trim((string) ($device['dual_peer_node_id'] ?? '')) === '' && $device['dual_id'] !== '') {
+            $device['dual_peer_node_id'] = $device['dual_id'];
+        }
         $device['node'] = array(
             'node_id'     => $nodeId,
             'gateway_id'  => $gatewayId,
@@ -255,6 +289,7 @@ class IotDeviceNormalizer
                     'command' => '{{toggle_next|off:on}}',
                     'power'   => '{{toggle_next}}',
                 ),
+                'enabledWhen' => '{{device.online == true && device.node_id != ""}}',
                 // Live telemetry only after toggle — catalog refresh is for add/remove/membership.
                 'refreshAfter' => array('getAllNodesStatus'),
                 'responsePowerField' => 'power',
@@ -300,6 +335,28 @@ class IotDeviceNormalizer
         }
 
         return $value;
+    }
+
+    /**
+     * Use the model name when the stored name is only the device type.
+     * A distinct name, such as a room label, stays as the card title.
+     */
+    private static function displayName(string $name, string $type, string $modelName): string
+    {
+        $generic = $name === ''
+            || strcasecmp($name, 'device') === 0
+            || ($type !== '' && strcasecmp($name, $type) === 0);
+        if ($generic && $modelName !== '' && strcasecmp($modelName, 'device') !== 0) {
+            return $modelName;
+        }
+        if ($name !== '') {
+            return $name;
+        }
+        if ($type !== '') {
+            return $type;
+        }
+
+        return 'Device';
     }
 
     private static function cleanText($value): string

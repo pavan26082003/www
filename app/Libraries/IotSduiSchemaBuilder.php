@@ -91,7 +91,7 @@ class IotSduiSchemaBuilder
         if (empty($schema['auth']['tokenBinding'])) {
             return false;
         }
-        if (version_compare((string) ($schema['schemaVersion'] ?? '0'), '2.4.3', '<')) {
+        if (version_compare((string) ($schema['schemaVersion'] ?? '0'), '2.4.8', '<')) {
             return false;
         }
         $powerToggle = $schema['dataSources']['powerToggle'] ?? null;
@@ -100,7 +100,8 @@ class IotSduiSchemaBuilder
             return false;
         }
         $powerEnabled = is_array($powerToggle) ? (string) ($powerToggle['enabledWhen'] ?? '') : '';
-        if ($powerEnabled === '' || $powerEnabled === '{{device.online}}' || $powerEnabled === 'device.online') {
+        // Offline switches must stay disabled. node_id alone is not enough.
+        if ($powerEnabled === '' || strpos($powerEnabled, 'online == true') === false) {
             return false;
         }
 
@@ -207,7 +208,7 @@ class IotSduiSchemaBuilder
         );
 
         $schema = array(
-            'schemaVersion'     => '2.4.3',
+            'schemaVersion'     => '2.4.8',
             'kind'              => 'efactor.iot.sdui.dashboard',
             'generatedAt'       => date('c'),
             'generatedDate'     => date('Y-m-d'),
@@ -354,7 +355,7 @@ class IotSduiSchemaBuilder
             'nodeFields'   => \App\Libraries\IotNodesStatusBuilder::nodeFieldCatalog(),
 
             'schemaContract' => array(
-                'version'    => '2.4.3',
+                'version'    => '2.4.8',
                 'required'   => array(
                     'schemaVersion', 'kind', 'auth', 'responsive', 'layout', 'theme', 'typography', 'icons', 'ui', 'overlays',
                     'deviceFields', 'nodeFields', 'page', 'dataSources', 'components', 'devices', 'metrics', 'infoPage',
@@ -370,6 +371,94 @@ class IotSduiSchemaBuilder
                 'interactions' => array(
                     'addDevice' => $onboarding['interaction'],
                     'manualNodeId' => $onboarding['manualInteraction'],
+                    'dualDevices' => array(
+                        'type' => 'navigate',
+                        'when' => 'device.is_dual == true',
+                        'navigateType' => 'dualDevices',
+                        'navigatePath' => 'device.actions.onCardClick.navigate',
+                        'componentsPath' => 'device.dual_components',
+                        'fields' => array(
+                            'is_dual' => 'device.is_dual',
+                            'model_type' => 'device.model_type',
+                            'dual_pair_source' => 'device.dual_pair_source',
+                            'dual_peer_node_id' => 'device.dual_peer_node_id',
+                            'dual_model_id' => 'device.dual_model_id',
+                            'node_id' => 'device.node_id',
+                        ),
+                        // Schema-driven dual selection screen (same card language as My Devices).
+                        'screen' => array(
+                            'id' => 'dualDevices',
+                            'eyebrow' => 'Smart Home',
+                            'title' => 'Dual Devices',
+                            'subtitle' => '{{device.dual_page_summary}}',
+                            'emptyText' => 'No models linked',
+                            'topBar' => array(
+                                'style' => 'standard',
+                                'showBack' => true,
+                                'backAlign' => 'center',
+                                'backLabel' => 'Back to devices',
+                                'title' => 'Dual Devices',
+                                'eyebrow' => 'Smart Home',
+                                'showAdd' => false,
+                                'showVoice' => true,
+                                'showSearch' => true,
+                            ),
+                            'layout' => array(
+                                'type' => 'grid',
+                                'reuseComponent' => 'deviceGrid',
+                                'columns' => 2,
+                                'gap' => 12,
+                                'padding' => array('top' => 12, 'right' => 12, 'bottom' => 16, 'left' => 12),
+                                'sort' => 'slot_no',
+                                'dataPath' => 'device.dual_components',
+                                'responsiveLayout' => array(
+                                    'narrow' => array('columns' => 2, 'gap' => 10),
+                                    'compact' => array('columns' => 2, 'gap' => 12),
+                                    'medium' => array('columns' => 3, 'gap' => 14),
+                                    'expanded' => array('columns' => 4, 'gap' => 16),
+                                ),
+                            ),
+                            'card' => array(
+                                'reuse' => 'components.deviceGrid.card',
+                                // Same fields the web dual page puts on each model card.
+                                'map' => array(
+                                    'product_name' => 'description|model_name|slot_label',
+                                    'brand_name' => 'brand',
+                                    'brandLogo' => 'brand_logo',
+                                    'productImage' => 'model_logo',
+                                    'model_name' => 'model_name',
+                                    'model_number' => 'model_number',
+                                    'device_type' => 'category',
+                                    'node_id' => 'node_id',
+                                    'online' => 'online',
+                                    'status' => 'status',
+                                    'power' => 'power',
+                                    'is_dual' => 'is_dual',
+                                    'model_type' => 'model_type',
+                                ),
+                                'hideFields' => array('dualBadge', 'model_no'),
+                                'note' => 'Same card as the web dual page: brand logo, one title, brand, device type, product image or type icon, status, and that model\'s power switch. No Dual badge and no second model-number line.',
+                            ),
+                        ),
+                        'componentTap' => array(
+                            // Preferred for native app: open device page like a normal device.
+                            'openBy' => array('model_number', 'node_id'),
+                            'modelNoFallback' => 'model_name',
+                            'nodeId' => 'dual_components[].node_id',
+                            'modelNo' => 'dual_components[].model_number',
+                            // ui_path is optional web helper only — app does not need it.
+                            'ui_path' => 'dual_components[].ui_path',
+                            'uiPathOptional' => true,
+                            'note' => 'App SHOULD open each model with model_number (fallback model_name) + node_id, same as normal devices. ui_path is web-only optional.',
+                        ),
+                        'liveStatus' => array(
+                            'source' => 'getAllNodesStatus',
+                            'matchBy' => 'dual_components[].node_id',
+                            'fields' => array('online', 'status', 'power'),
+                            'note' => 'Each peer keeps its own node_id. Merge live online/power/status from getAllNodesStatus for that node_id.',
+                        ),
+                        'note' => 'Hardware dual_mode pairs and vendor dual models share this navigate contract. Home list collapses a pair to one card with Dual badge.',
+                    ),
                     'powerToggle' => array(
                         'type'            => 'callApi',
                         'dataSource'      => 'powerToggle',
@@ -377,10 +466,13 @@ class IotSduiSchemaBuilder
                         'control'         => 'powerApiToggle',
                         'statePath'       => 'device.power',
                         'alias'           => 'device.powerOn',
-                        'enabledWhen'     => 'device.node_id != ""',
+                        'enabledWhen'     => '{{device.online == true && device.node_id != ""}}',
                         'stopPropagation' => true,
                         // Live state only after toggle — do not full-refresh device catalog.
                         'refreshAfter'    => array('getAllNodesStatus'),
+                        'onSuccess'       => array(
+                            'refreshAfter' => array('getAllNodesStatus'),
+                        ),
                         'mutation'        => array(
                             'action' => 'device_power_toggle',
                             'method' => 'POST',
@@ -616,15 +708,15 @@ class IotSduiSchemaBuilder
                     'label'  => 'Device power toggle command',
                     'kind'   => 'mutation',
                     'method' => 'POST',
-                    'url'    => rtrim($ciBase, '/') . '/device-power-toggle',
-                    'query'  => array(),
+                    'url'    => $v8Base,
+                    'query'  => array(
+                        'action' => 'device_power_toggle',
+                    ),
                     'headers' => array(
-                        'Content-Type' => 'application/json',
+                        'Content-Type'  => 'application/json',
+                        'Authorization' => $tokenBinding,
                     ),
-                    'auth'   => array(
-                        'type' => 'session',
-                        'note' => 'Web clients POST to logged-in session proxy with server-resolved token.',
-                    ),
+                    'auth'   => $authQuery,
                     'body'   => array(
                         'node_id' => '{{device.node_id}}',
                         'command' => '{{toggle_next|off:on}}',
@@ -663,6 +755,9 @@ class IotSduiSchemaBuilder
                     ),
                     // Live telemetry only — catalog (getDevices) is for membership changes, not toggles.
                     'refreshAfter' => array('getAllNodesStatus'),
+                    'onSuccess' => array(
+                        'refreshAfter' => array('getAllNodesStatus'),
+                    ),
                     'optimisticUpdate' => array(
                         'statePath' => 'device.power',
                         'alias'     => 'device.powerOn',
@@ -675,9 +770,9 @@ class IotSduiSchemaBuilder
                         'trueValues' => array(true, 1, '1', '01', 'true', 'yes', 'on'),
                         'falseValues' => array(false, 0, '0', 'false', 'no', 'off'),
                         'uiOnClass' => 'is-on',
-                        'enabledWhen' => '{{device.node_id != ""}}',
+                        'enabledWhen' => '{{device.online == true && device.node_id != ""}}',
                     ),
-                    'enabledWhen' => '{{device.node_id != ""}}',
+                    'enabledWhen' => '{{device.online == true && device.node_id != ""}}',
                     'deviceActionFallback' => 'device.actions.onPowerToggle',
                 ),
                 'checkDevice'    => $onboarding['dataSources']['checkDevice'],
@@ -1641,6 +1736,7 @@ class IotSduiSchemaBuilder
             array('match' => 'router|gateway|hub|wifi|network|bridge', 'iconId' => 'router', 'label' => 'Network'),
             array('match' => 'scan|barcode|qr', 'iconId' => 'scanner', 'label' => 'Scanner'),
             array('match' => 'battery|energy|meter|power|watt', 'iconId' => 'energy', 'label' => 'Energy'),
+            array('match' => '^dual$', 'iconId' => 'dual', 'label' => 'Dual'),
             array('match' => '.*', 'iconId' => 'device', 'label' => 'Device', 'default' => true),
         );
     }
@@ -1743,6 +1839,12 @@ class IotSduiSchemaBuilder
             'energy' => array_merge($stroke, array(
                 'paths' => array('M22 11v2', 'M7 11v2M11 11v2'),
                 'rects' => array(array('x' => 2, 'y' => 7, 'width' => 16, 'height' => 10, 'rx' => 2)),
+            )),
+            'dual' => array_merge($stroke, array(
+                'paths' => array(
+                    'M8 7h11a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H8',
+                    'M4 5h11a2 2 0 0 1 2 2v9',
+                ),
             )),
             'device' => array_merge($stroke, array(
                 'paths' => array(
@@ -2091,7 +2193,7 @@ class IotSduiSchemaBuilder
                 'minHeight'   => 168,
                 'borderRadius'=> 24,
                 'padding'     => array('top' => 14, 'right' => 12, 'bottom' => 12, 'left' => 12),
-                'accessLabel' => '{{device.product_name}}, {{device.brand_name}}, {{device.status}}',
+                'accessLabel' => '{{device.product_name}}, {{device.brand_name}}, {{device.status}}{{device.is_dual ? ", dual model" : ""}}',
 
                 // ── Card flip / rotation animation ──────────────────────────
                 // Flutter renders a 3-D card-flip on tap. The card rotates 180 ° on the
@@ -2171,16 +2273,17 @@ class IotSduiSchemaBuilder
                                 'type'             => 'toggle',
                                 'role'             => 'button',
                                 'control'          => 'powerApiToggle',
+                                'showWhen'         => '{{device.is_dual != true}}',
                                 'linkedDataSource' => 'powerToggle',
                                 'interactive'      => true,
-                                'enabledWhen'      => '{{device.node_id != ""}}',
+                                'enabledWhen'      => '{{device.online == true && device.node_id != ""}}',
                                 'bind'             => '{{device.power}}',
                                 'width'  => 52, 'height' => 30, 'borderRadius' => 999,
                                 'thumb'  => array('diameter' => 24, 'offset' => 3, 'translateXOn' => 22, 'shadow' => '0 2px 6px rgba(0,0,0,.25)'),
                                 'track'  => array(
                                     'onlineOn'  => array('background' => '#84cc16'),
                                     'onlineOff' => array('background' => 'rgba(255,255,255,.18)'),
-                                    'offline'   => array('background' => '#e2e8f0', 'disabled' => false),
+                                    'offline'   => array('background' => '#e2e8f0', 'disabled' => true),
                                 ),
                                 'thumbColors' => array(
                                     'onlineOn' => '#ffffff', 'onlineOff' => '#ffffff',
@@ -2192,6 +2295,9 @@ class IotSduiSchemaBuilder
                                     'source'          => 'powerToggle',
                                     'stopPropagation' => true,
                                     'refreshAfter'    => array('getAllNodesStatus'),
+                                    'onSuccess'       => array(
+                                        'refreshAfter' => array('getAllNodesStatus'),
+                                    ),
                                 ),
                             ),
                             'backFlipHint' => array(
@@ -2217,7 +2323,10 @@ class IotSduiSchemaBuilder
                     ),
                     array(
                         'id' => 'titleBlock', 'marginBottom' => 6,
-                        'fields' => array('product_name', 'brandName', 'model_no', 'device_type'),
+                        'fields' => array(
+                            'product_name', 'dualBadge', 'brandName',
+                            'model_no', 'device_type',
+                        ),
                     ),
                     array(
                         'id' => 'productImage', 'paddingTop' => 4, 'paddingBottom' => 6, 'minHeight' => 48,
@@ -2237,11 +2346,21 @@ class IotSduiSchemaBuilder
                 'fields' => array(
                     'brandLogo' => array(
                         'type' => 'image', 'src' => '{{device.brandLogo}}',
-                        'width' => 38, 'height' => 38, 'borderRadius' => 19,
-                        'objectFit' => 'cover',
+                        'showWhen' => '{{device.brandLogo != ""}}',
+                        'width' => 46, 'height' => 36, 'borderRadius' => 0,
+                        'objectFit' => 'contain',
                         'container' => array(
-                            'online'  => array('background' => '#ffffff'),
-                            'offline' => array('background' => '#F8FAFC', 'border' => '1px solid #E5E7EB'),
+                            'background' => 'transparent',
+                            'border' => '0',
+                            'online'  => array('background' => 'transparent', 'border' => '0'),
+                            'offline' => array('background' => 'transparent', 'border' => '0'),
+                        ),
+                        'fallback' => array(
+                            'type' => 'deviceIcon',
+                            'resolveFrom' => 'device_type|product_name|brand_name',
+                            'map' => 'icons.deviceTypeMap',
+                            'catalog' => 'icons.catalog',
+                            'iconSize' => 22,
                         ),
                         'fallbackChain' => array(
                             array(
@@ -2261,10 +2380,41 @@ class IotSduiSchemaBuilder
                     'wifiSignal' => $this->getSduiWifiIconSpec(),
                     'product_name' => array(
                         'type' => 'text', 'value' => '{{device.product_name}}',
+                        'showWhen' => '{{device.product_name != ""}}',
                         'typography' => 'productTitle',
+                    ),
+                    // Dual badge — home My Devices only; hidden on dual selection component cards.
+                    'dualBadge' => array(
+                        'type' => 'badge',
+                        'value' => 'Dual',
+                        'bind' => 'device.is_dual',
+                        'showWhen' => '{{device.is_dual == true || device.model_type == "dual"}}',
+                        'typography' => array(
+                            'fontSize' => 9,
+                            'fontWeight' => 800,
+                            'letterSpacing' => 0.04,
+                            'textTransform' => 'uppercase',
+                        ),
+                        'style' => array(
+                            'display' => 'inline-flex',
+                            'alignItems' => 'center',
+                            'verticalAlign' => 'middle',
+                            'marginLeft' => 6,
+                            'padding' => array('top' => 1, 'right' => 6, 'bottom' => 1, 'left' => 6),
+                            'borderRadius' => 999,
+                            'online' => array(
+                                'background' => 'rgba(255,255,255,.18)',
+                                'color' => '#ffffff',
+                            ),
+                            'offline' => array(
+                                'background' => '#dbeafe',
+                                'color' => '#1d4ed8',
+                            ),
+                        ),
                     ),
                     'brandName' => array(
                         'type' => 'text', 'value' => '{{device.brand_name}}',
+                        'showWhen' => '{{device.brand_name != ""}}',
                         'typography' => 'brandText',
                     ),
                     'model_no' => array(
@@ -2277,7 +2427,7 @@ class IotSduiSchemaBuilder
                     ),
                     'device_type' => array(
                         'type' => 'text', 'value' => '{{device.device_type}}',
-                        'showWhen' => '{{device.device_type != device.product_name}}',
+                        'showWhen' => '{{device.device_type != device.product_name && device.device_type != "dual"}}',
                         'typography' => 'deviceTypeText',
                     ),
                     // src stays device.productImage. The URL is vendorproducts.model_logo.
@@ -2312,15 +2462,17 @@ class IotSduiSchemaBuilder
                         'type' => 'text',
                         'valueOnline' => 'On', 'valueOffline' => 'Off',
                         'bindPower' => '{{device.power}}',
+                        'showWhen' => '{{device.is_dual != true}}',
                         'typography' => 'powerLabel',
                     ),
                     'powerToggle' => array(
                         'type' => 'toggle',
                         'role' => 'button',
                         'control' => 'powerApiToggle',
+                        'showWhen' => '{{device.is_dual != true}}',
                         'linkedDataSource' => 'powerToggle',
                         'interactive' => true,
-                        'enabledWhen' => '{{device.node_id != ""}}',
+                        'enabledWhen' => '{{device.online == true && device.node_id != ""}}',
                         'bind' => '{{device.power}}',
                         'bindContract' => array(
                             'statePath' => 'device.power',
@@ -2329,7 +2481,7 @@ class IotSduiSchemaBuilder
                             'trueValues' => array(true, 1, '1', '01', 'true', 'yes', 'on'),
                             'falseValues' => array(false, 0, '0', 'false', 'no', 'off'),
                             'uiOnClass' => 'is-on',
-                            'enabledWhen' => '{{device.node_id != ""}}',
+                            'enabledWhen' => '{{device.online == true && device.node_id != ""}}',
                         ),
                         'mutation' => array(
                             'dataSource' => 'powerToggle',
@@ -2342,6 +2494,9 @@ class IotSduiSchemaBuilder
                             ),
                             'responsePowerField' => 'power',
                             'refreshAfter' => array('getAllNodesStatus'),
+                            'onSuccess' => array(
+                                'refreshAfter' => array('getAllNodesStatus'),
+                            ),
                         ),
                         'width' => 44, 'height' => 26, 'borderRadius' => 999,
                         'thumb' => array(
@@ -2351,7 +2506,7 @@ class IotSduiSchemaBuilder
                         'track' => array(
                             'onlineOn'  => array('background' => 'rgba(255,255,255,.92)'),
                             'onlineOff' => array('background' => 'rgba(255,255,255,.92)'),
-                            'offline'   => array('background' => '#e5e7eb', 'disabled' => false),
+                            'offline'   => array('background' => '#e5e7eb', 'disabled' => true),
                         ),
                         'thumbColors' => array(
                             'onlineOn' => '#1c1c1e', 'onlineOff' => '#ffffff',
@@ -2363,12 +2518,18 @@ class IotSduiSchemaBuilder
                             'source'          => 'powerToggle',
                             'stopPropagation' => true,
                             'refreshAfter'    => array('getAllNodesStatus'),
+                            'onSuccess'       => array(
+                                'refreshAfter' => array('getAllNodesStatus'),
+                            ),
                         ),
                         'onTap' => array(
                             'action'          => 'callApi',
                             'source'          => 'powerToggle',
                             'stopPropagation' => true,
                             'refreshAfter'    => array('getAllNodesStatus'),
+                            'onSuccess'       => array(
+                                'refreshAfter' => array('getAllNodesStatus'),
+                            ),
                         ),
                         'deviceActionFallback' => 'device.actions.onPowerToggle',
                     ),
@@ -2404,7 +2565,23 @@ class IotSduiSchemaBuilder
                     ),
                 ),
 
-                'onTap' => array('action' => 'callApi', 'source' => 'cardClick'),
+                // Keep primary onTap as callApi/cardClick so older app builds still open devices.
+                // Newer apps: if device.actions.onCardClick.navigate.type == dualDevices (or is_dual),
+                // open the dual selection screen instead of treating it as a normal device page.
+                'onTap' => array(
+                    'action' => 'callApi',
+                    'source' => 'cardClick',
+                    'preferNavigate' => 'device.actions.onCardClick.navigate',
+                    'whenDual' => array(
+                        'if' => 'device.is_dual == true',
+                        'navigateType' => 'dualDevices',
+                        'componentsPath' => 'device.dual_components',
+                        'openComponentBy' => array('model_number', 'node_id'),
+                        'modelNoFallback' => 'model_name',
+                        'openComponentUiPath' => 'dual_components[].ui_path',
+                        'uiPathOptional' => true,
+                    ),
+                ),
             ),
         );
     }
@@ -2434,6 +2611,7 @@ class IotSduiSchemaBuilder
             'ariaLabel'   => 'Scan QR to add device',
             'title'       => 'Scan QR to add device',
             'placement'   => array('zone' => 'page.header', 'align' => 'right', 'replacesAvatar' => true),
+            'showWhen'    => '{{screen.id != "dualDevices"}}',
             'style'       => array(
                 'width'        => 42,
                 'height'       => 42,

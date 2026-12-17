@@ -132,7 +132,8 @@ public function view_page_ui($id = 0)
         try {
             $v2Payload = $this->View_page_ui_model->buildV2TestNodesPayload(
                 $requestNodeId !== '' ? $requestNodeId : $resolvedNodeId,
-                $modelno
+                $modelno,
+                ['skipRemote' => true]
             );
         } catch (\Throwable $exception) {
             $v2Payload = null;

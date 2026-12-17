@@ -85,7 +85,7 @@ class DeviceUiSchemaNormalizer
      * @param string $nodeId  Node the app actually opened.
      * @param int    $userId  Account id for Profile -> Appearance (0 = resolve from request).
      */
-    public static function normalize(array $schema, $modelNo = '', $nodeId = '', $userId = 0)
+    public static function normalize(array $schema, $modelNo = '', $nodeId = '', $userId = 0, array $options = [])
     {
         $modelNo = trim((string) $modelNo);
         $nodeId  = trim((string) $nodeId);
@@ -93,6 +93,9 @@ class DeviceUiSchemaNormalizer
         if ($userId <= 0) {
             $userId = self::resolveRequestUserId();
         }
+        // Schema GET must not block on test_nodes / v2_test_nodes. The app polls
+        // live values on its own. Studio save still normalizes with live nodes.
+        $skipLiveNodes = !empty($options['skipLiveNodes']);
 
         $report = [
             'missingFrameValues' => [],
@@ -113,7 +116,7 @@ class DeviceUiSchemaNormalizer
         // without opening Design Studio or clicking Save Changes.
         $schema = self::ensureApiControlGroupThemeTokens($schema);
 
-        if ($nodeId !== '') {
+        if ($nodeId !== '' && !$skipLiveNodes) {
             $schema = self::applyTestNodesNodeDetails($schema, $nodeId, $modelNo);
         }
 
@@ -1917,9 +1920,6 @@ class DeviceUiSchemaNormalizer
 
         if ($isSlider) {
             $hex = self::hexBody($display);
-            if ($hex !== '' && strlen($hex) >= 6 && !preg_match('/^0+$/', $hex)) {
-                return null;
-            }
             // Schema sometimes seeds Auto Trigger timer with terminator 0A.
             if ($hex === '0A') {
                 return 0;
@@ -1928,12 +1928,19 @@ class DeviceUiSchemaNormalizer
                 $number = (float) $display;
             } elseif ($hex !== '' && preg_match('/^0+$/', $hex)) {
                 $number = 0.0;
-            } else {
-                $parsed = preg_replace('/[^\d.-]/', '', (string) $display);
-                if ($parsed === '' || $parsed === '-' || $parsed === '.' || !is_numeric($parsed)) {
-                    return null;
+            } elseif (is_string($display) && preg_match('/^-?\d+(\.\d+)?$/', trim($display))) {
+                $number = (float) trim($display);
+            } elseif ($hex !== '' && preg_match('/[A-F]/', $hex)) {
+                // Protocol frames (A1C0060A) are not the slider position.
+                // Use the data byte only when it is a real hex reading.
+                if (strlen($hex) >= 8 && substr($hex, -2) === '0A') {
+                    $hex = substr($hex, -4, 2);
+                } elseif (strlen($hex) > 2) {
+                    $hex = substr($hex, -2);
                 }
-                $number = (float) $parsed;
+                $number = (float) hexdec($hex);
+            } else {
+                return null;
             }
             $min = null;
             $max = null;
@@ -2796,6 +2803,16 @@ class DeviceUiSchemaNormalizer
         }
         if ($max === null) {
             $max = 255.0;
+        }
+
+        foreach ([$display, $current] as $already) {
+            if ($already === null || $already === '' || is_bool($already) || !is_numeric($already)) {
+                continue;
+            }
+            $number = (float) $already;
+            if ($number >= $min && $number <= $max && $number < 1048576) {
+                return null;
+            }
         }
 
         $field = self::ownFrameField($control);
@@ -9655,9 +9672,9 @@ class DeviceUiSchemaNormalizer
             'variant' => 'radio',
             'options' => ['Hexa', 'Text'],
             'value' => $mode,
-            'encodeTextToHex' => true,
-            'convertOnSend' => true,
-            'helperText' => 'Hex to send:',
+            'encodeTextToHex' => false,
+            'convertOnSend' => false,
+            'helperText' => '',
         ];
     }
 
@@ -9813,8 +9830,10 @@ class DeviceUiSchemaNormalizer
 
         $inputMode = self::normalizeInputModeProps($existing);
         $control['component']['props']['inputMode'] = $inputMode;
-        $control['component']['props']['helperText'] = 'Hex to send:';
-        $control['component']['props']['hintText'] = 'Hex to send:';
+        $control['component']['props']['helperText'] = '';
+        $control['component']['props']['hintText'] = ($inputMode['value'] ?? 'Hexa') === 'Text'
+            ? 'Enter text'
+            : 'Enter hex';
         if (!isset($control['component']['props']['sendButton']) || !is_array($control['component']['props']['sendButton'])) {
             $control['component']['props']['sendButton'] = [];
         }
@@ -9853,8 +9872,8 @@ class DeviceUiSchemaNormalizer
                 }
                 foreach ($bags as &$bag) {
                     $bag['inputMode'] = $inputMode;
-                    $bag['helperText'] = 'Hex to send:';
-                    $bag['hintText'] = 'Hex to send:';
+                    $bag['helperText'] = '';
+                    $bag['hintText'] = (($inputMode['value'] ?? 'Hexa') === 'Text') ? 'Enter text' : 'Enter hex';
                     if (!isset($bag['value']) || trim((string) $bag['value']) === '') {
                         $bag['value'] = (string) $value;
                     }

@@ -17,8 +17,6 @@
 
 declare(strict_types=1);
 
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store, max-age=0');
 date_default_timezone_set('Asia/Kolkata');
 
 function iot_json(array $payload, int $status = 200): void
@@ -352,7 +350,49 @@ function iot_devices_with_live_status(mysqli $db, string $accessToken): array
         $normalized[] = \App\Libraries\IotDeviceNormalizer::finalize($device, $apiBase);
     }
 
+    // Hardware dual_mode pairs + vendor dual models (same as web iot-dashboard).
+    $normalized = iot_attach_dual_models($db, $normalized);
+
     return iot_schema_builder()->sortDevicesOnlineFirst($normalized);
+}
+
+function iot_require_dual_resolver(): void
+{
+    if (class_exists(\App\Libraries\IotDualModelResolver::class)) {
+        return;
+    }
+
+    iot_require_device_normalizer();
+    foreach (iot_schema_builder_paths() as $path) {
+        $resolverPath = str_replace('IotSduiSchemaBuilder.php', 'IotDualModelResolver.php', $path);
+        if (is_file($resolverPath)) {
+            require_once $resolverPath;
+            return;
+        }
+    }
+}
+
+/**
+ * @param array<int, mixed> $devices
+ * @return array<int, mixed>
+ */
+function iot_attach_dual_models(mysqli $db, array $devices): array
+{
+    if ($devices === array()) {
+        return $devices;
+    }
+
+    try {
+        iot_require_dual_resolver();
+        if (!class_exists(\App\Libraries\IotDualModelResolver::class)) {
+            return $devices;
+        }
+
+        return \App\Libraries\IotDualModelResolver::attach($db, $devices);
+    } catch (Throwable $e) {
+        error_log('IoT dual attach failed: ' . $e->getMessage());
+        return $devices;
+    }
 }
 
 function iot_normalize_node_id(string $raw): string
@@ -1125,7 +1165,7 @@ function iot_devices_select_sql(string $whereClause): string
         SELECT
             p.id, p.user_id, p.node_id, p.device_type, p.vendor_type, p.vendor_name, p.name,
             p.internet, p.power, p.model_name, p.model_number, p.module_type,
-            p.add_gateway, p.is_added, p.access_token,
+            p.add_gateway, p.is_added, p.access_token, p.dual_mode, p.dual_id,
             p.prod_category, p.category_id, p.vendor_id, p.brand_logo AS device_brand_logo,
             (
                 SELECT pc.name
@@ -1149,6 +1189,10 @@ function iot_devices_select_sql(string $whereClause): string
                          OR LOWER(TRIM(vp.modelno)) = LOWER(TRIM(p.model_number))
                          OR LOWER(TRIM(vp.modelname)) = LOWER(TRIM(p.model_number))
                          OR LOWER(TRIM(vp.modelno)) = LOWER(TRIM(p.model_name))
+                         OR LOWER(REPLACE(TRIM(vp.modelname), ' ', '')) = LOWER(REPLACE(TRIM(p.model_name), ' ', ''))
+                         OR LOWER(REPLACE(TRIM(vp.modelno), ' ', '')) = LOWER(REPLACE(TRIM(p.model_number), ' ', ''))
+                         OR LOWER(REPLACE(TRIM(vp.modelname), ' ', '')) = LOWER(REPLACE(TRIM(p.model_number), ' ', ''))
+                         OR LOWER(REPLACE(TRIM(vp.modelno), ' ', '')) = LOWER(REPLACE(TRIM(p.model_name), ' ', ''))
                          OR LOWER(TRIM(vp.description)) = LOWER(TRIM(p.name))
                          OR LOWER(TRIM(vp.description)) = LOWER(TRIM(p.device_type))
                          OR LOWER(TRIM(vp.modelname)) = LOWER(TRIM(p.name))
@@ -1566,7 +1610,7 @@ function iot_resolve_schema(mysqli $db, string $accessToken, bool $forceRegenera
     // First app login for a new user: no saved schema yet → always build + persist a default
     // IoT SDUI shell (works with 0 devices). Users must not need to visit the web dashboard.
     if (!$forceRegenerate && !$fingerprintStale && \App\Libraries\IotSduiSchemaBuilder::isSduiCapable($schema)) {
-        $needsTemplate = version_compare((string) ($schema['schemaVersion'] ?? '0'), '2.4.3', '<')
+        $needsTemplate = version_compare((string) ($schema['schemaVersion'] ?? '0'), '2.4.8', '<')
             || empty($schema['dataSources']['powerToggle']['nativeApi']['body']['node_id'])
             || in_array((string) ($schema['dataSources']['powerToggle']['enabledWhen'] ?? ''), array('', '{{device.online}}', 'device.online'), true)
             || empty($schema['nodeFields'])
@@ -1673,6 +1717,9 @@ try {
     if (defined('IOT_API_LIBRARY_ONLY')) {
         return;
     }
+
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, max-age=0');
 
     $action = trim((string) ($_GET['action'] ?? 'get_iot_devices'));
     $token = iot_access_token();

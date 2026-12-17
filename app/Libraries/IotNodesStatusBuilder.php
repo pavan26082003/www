@@ -140,29 +140,49 @@ class IotNodesStatusBuilder
             if ($state === null && $nodeId !== '' && isset($nodeOnline[$nodeId])) {
                 $devices[$index]['online'] = $nodeOnline[$nodeId];
                 $devices[$index]['status'] = $nodeOnline[$nodeId] ? 'Online' : 'Offline';
-                continue;
-            }
-
-            if ($state === null) {
-                continue;
-            }
-
-            $devices[$index]['power'] = $state['power'];
-            $devices[$index]['powerOn'] = $state['power'];
-            $devices[$index]['online'] = $state['online'];
-            $devices[$index]['status'] = $state['online'] ? 'Online' : 'Offline';
-            if ($state['name'] !== null && $state['name'] !== '') {
-                $devices[$index]['name'] = $state['name'];
-                if (empty($devices[$index]['product_name'])) {
-                    $devices[$index]['product_name'] = $state['name'];
+            } elseif ($state !== null) {
+                $devices[$index]['power'] = $state['power'];
+                $devices[$index]['powerOn'] = $state['power'];
+                $devices[$index]['online'] = $state['online'];
+                $devices[$index]['status'] = $state['online'] ? 'Online' : 'Offline';
+                if ($state['name'] !== null && $state['name'] !== '') {
+                    $devices[$index]['name'] = $state['name'];
+                    if (empty($devices[$index]['product_name'])) {
+                        $devices[$index]['product_name'] = $state['name'];
+                    }
+                }
+                if (!empty($state['readings']) && is_array($state['readings'])) {
+                    foreach ($state['readings'] as $key => $value) {
+                        if (in_array($key, array('id', 'power', 'name', 'online', 'status', 'powerOn'), true)) {
+                            continue;
+                        }
+                        $devices[$index][$key] = $value;
+                    }
                 }
             }
-            if (!empty($state['readings']) && is_array($state['readings'])) {
-                foreach ($state['readings'] as $key => $value) {
-                    if (in_array($key, array('id', 'power', 'name', 'online', 'status', 'powerOn'), true)) {
+
+            // Hardware dual peers: refresh each dual_components[] entry from its own node_id.
+            if (!empty($devices[$index]['dual_components']) && is_array($devices[$index]['dual_components'])) {
+                foreach ($devices[$index]['dual_components'] as $cIndex => $component) {
+                    if (!is_array($component)) {
                         continue;
                     }
-                    $devices[$index][$key] = $value;
+                    $cNodeId = trim((string) ($component['node_id'] ?? ''));
+                    if ($cNodeId === '') {
+                        continue;
+                    }
+                    $cState = $deviceState[$cNodeId] ?? null;
+                    if ($cState !== null) {
+                        $devices[$index]['dual_components'][$cIndex]['power'] = $cState['power'];
+                        $devices[$index]['dual_components'][$cIndex]['online'] = $cState['online'];
+                        $devices[$index]['dual_components'][$cIndex]['status'] = $cState['online'] ? 'Online' : 'Offline';
+                    } elseif (isset($nodeOnline[$cNodeId])) {
+                        $devices[$index]['dual_components'][$cIndex]['online'] = $nodeOnline[$cNodeId];
+                        $devices[$index]['dual_components'][$cIndex]['status'] = $nodeOnline[$cNodeId] ? 'Online' : 'Offline';
+                    } elseif (!isset($component['status'])) {
+                        $isOnline = !empty($component['online']);
+                        $devices[$index]['dual_components'][$cIndex]['status'] = $isOnline ? 'Online' : 'Offline';
+                    }
                 }
             }
         }
