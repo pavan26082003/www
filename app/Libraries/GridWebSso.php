@@ -10,15 +10,7 @@ namespace App\Libraries;
 class GridWebSso
 {
     public const QUERY_PARAM = 'grid_sso';
-    /**
-     * Reusable until expiry. Not single-use: the WebView retries the URL.
-     * Issued tokens are stable within ISSUE_STABILITY_SECONDS so get_grid
-     * contentHash / schema body do not churn on every poll (avoids SDUI remount loops).
-     */
-    public const TTL_SECONDS = 604800;
-    /** Same signed token per user for this window (seconds). */
-    public const ISSUE_STABILITY_SECONDS = 300;
-    public const ENTRY_PATH = 'app-web-entry/open';
+    public const TTL_SECONDS = 1200;
 
     /**
      * Canonical Professional Space / Circle Connect URLs for the current host/profile.
@@ -39,11 +31,7 @@ class GridWebSso
                 helper('url');
                 $url = site_url($path);
                 if (is_string($url) && trim($url) !== '') {
-                    $url = self::canonicalizePublicUrl(rtrim($url, '/'));
-                    // Reject URLs rooted on standalone API scripts (JSON, not HTML pages).
-                    if (!preg_match('#/(?:v8/)?(?:api_creation|grid_api_creation|iot_api_creation)\.php(?=/|\?|$)#i', $url)) {
-                        return $url;
-                    }
+                    return self::preferHttps(rtrim($url, '/'));
                 }
             } catch (\Throwable $e) {
                 // fall through to host-based URL
@@ -55,49 +43,25 @@ class GridWebSso
             || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
         $host = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
         if ($host === '' && defined('SITE_URL')) {
-            return self::canonicalizePublicUrl(rtrim((string) SITE_URL, '/') . '/index.php/' . $path);
+            return self::preferHttps(rtrim((string) SITE_URL, '/') . '/index.php/' . $path);
         }
         if ($host === '') {
             $host = 'efactor.tech';
             $https = true;
         }
-        $hostName = preg_replace('/:\d+$/', '', $host) ?: $host;
-        if (!in_array($hostName, array('localhost', '127.0.0.1', '::1'), true)) {
-            $https = true;
-        }
 
-        return self::canonicalizePublicUrl(($https ? 'https' : 'http') . '://' . $host . '/index.php/' . $path);
+        return self::preferHttps(($https ? 'https' : 'http') . '://' . $host . '/index.php/' . $path);
     }
 
     /**
-     * Force https for non-local hosts and collapse /index.php/index.php/ duplicates.
      * Phone webviews lose ?grid_sso= when http://efactor.tech redirects to https.
      */
     public static function preferHttps(string $url): string
     {
-        return self::canonicalizePublicUrl($url);
-    }
-
-    public static function canonicalizePublicUrl(string $url): string
-    {
-        $url = trim($url);
-        if ($url === '') {
-            return $url;
+        if (preg_match('#^http://((?:www\.)?efactor\.tech)(/|$)#i', $url)) {
+            return preg_replace('#^http://#i', 'https://', $url) ?? $url;
         }
-
-        // Collapse accidental .../index.php/index.php/... from SITE_URL + site_url().
-        $url = preg_replace('#(/index\.php)+/#i', '/index.php/', $url) ?? $url;
-
-        if (stripos($url, 'http://') !== 0) {
-            return $url;
-        }
-
-        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
-        if ($host === '' || in_array($host, array('localhost', '127.0.0.1', '::1'), true)) {
-            return $url;
-        }
-
-        return 'https://' . substr($url, 7);
+        return $url;
     }
 
     public static function resolveCardUrl(string $cardId, string $url): string
@@ -107,11 +71,9 @@ class GridWebSso
         $fallback = (string) ($defaults[$cardId] ?? '');
         $expected = $cardId === 'circle-connect' ? 'grid-chat' : 'grid';
         if ($fallback !== '' && self::shouldUseDefaultCardUrl($url, $expected)) {
-            return self::canonicalizePublicUrl($fallback);
+            return self::preferHttps($fallback);
         }
-        // Always return a clean base URL here (no stale tokens). Fresh ?grid_sso=
-        // is appended only in prepareContentForClient() at serve time for WebView login.
-        return self::canonicalizePublicUrl(self::stripToken($url !== '' ? $url : $fallback));
+        return self::preferHttps($url !== '' ? $url : $fallback);
     }
 
     public static function canonicalizeFeatureCardUrls(array $content): array
@@ -146,223 +108,16 @@ class GridWebSso
             if (!is_array($card)) {
                 continue;
             }
-            $id = (string) ($card['id'] ?? '');
-            if ($id !== 'professional-space' && $id !== 'circle-connect') {
+            $url = trim((string) ($card['url'] ?? $card['route'] ?? ''));
+            if ($url === '' || !self::isTrustedGridWebUrl($url)) {
                 continue;
             }
-            // Keep the real module path in the URL. The phone decides which screen
-            // to open from that path: /grid is Professional Space, /grid-chat is
-            // Circle Connect. A shared entry path made both taps open Professional Space.
-            $withToken = self::appendToken((string) ($cards[$i]['url'] ?? ''), $ssoToken);
+            $withToken = self::appendToken($url, $ssoToken);
             $cards[$i]['url'] = $withToken;
             $cards[$i]['route'] = $withToken;
         }
         $content['featureCards'] = $cards;
         return $content;
-    }
-
-    /**
-     * WebView URL for a card tap. Identity is the grid_sso pass; destination is chosen server-side.
-     */
-    public static function entryUrl(string $cardId, string $token): string
-    {
-        $to = $cardId === 'circle-connect' ? 'circle-connect' : 'professional-space';
-        $base = self::publicWebUrl(self::ENTRY_PATH) . '?to=' . rawurlencode($to);
-        return self::appendToken($base, $token);
-    }
-
-    /**
-     * Canonical Professional Space or Circle Connect URL for a known screen name.
-     */
-    public static function entryTarget(string $to): string
-    {
-        $module = self::moduleKeyFromToken($to);
-        if ($module === '') {
-            $module = self::moduleKeyFromUrl($to);
-        }
-        return self::urlForModule($module);
-    }
-
-    /**
-     * Screen asked for on this request.
-     * target=grid / redirect_url=/index.php/grid → Professional Space.
-     * target=chat / redirect_url=/index.php/grid-chat → Circle Connect.
-     * Empty when the request does not name a screen, so nothing is forced to Circle Connect.
-     */
-    public static function requestedModule(?array $query = null): string
-    {
-        $query = self::destinationQuery($query);
-        $target = strtolower(trim((string) ($query['target'] ?? $query['to'] ?? '')));
-        $fromTarget = self::moduleKeyFromToken($target);
-        if ($fromTarget !== '') {
-            return $fromTarget;
-        }
-
-        $redirect = trim((string) ($query['redirect_url'] ?? $query['redirect'] ?? ''));
-        return self::moduleKeyFromUrl($redirect);
-    }
-
-    public static function requestedDestinationUrl(?array $query = null): string
-    {
-        return self::urlForModule(self::requestedModule($query));
-    }
-
-    /**
-     * Relative path the existing sign-in return already understands.
-     * grid → Professional Space. grid-chat → Circle Connect.
-     */
-    public static function requestedRelativePath(?array $query = null): string
-    {
-        $module = self::requestedModule($query);
-        if ($module === 'professional') {
-            return 'grid';
-        }
-        if ($module === 'circle') {
-            return 'grid-chat';
-        }
-        // Explore center icon → existing Applications dashboard page.
-        if ($module === 'applications') {
-            return 'dashboard/applications';
-        }
-        return '';
-    }
-
-    private static function destinationQuery(?array $query): array
-    {
-        $merged = array();
-        foreach (array($_GET, $_REQUEST) as $source) {
-            if (!is_array($source)) {
-                continue;
-            }
-            foreach (array('target', 'to', 'redirect_url', 'redirect') as $key) {
-                if (isset($source[$key]) && !isset($merged[$key])) {
-                    $merged[$key] = $source[$key];
-                }
-            }
-        }
-        if (is_array($query)) {
-            foreach (array('target', 'to', 'redirect_url', 'redirect') as $key) {
-                if (isset($query[$key]) && trim((string) $query[$key]) !== '') {
-                    $merged[$key] = $query[$key];
-                }
-            }
-        }
-        return $merged;
-    }
-
-    /**
-     * Which module the current URL path already is. Empty for sign-in and the entry page.
-     */
-    public static function moduleKeyFromPath(string $path): string
-    {
-        $path = strtolower(str_replace('\\', '/', $path));
-        if (strpos($path, 'app-web-entry') !== false || strpos($path, 'grid-dashboard') !== false) {
-            return '';
-        }
-        return self::moduleKeyFromUrl($path);
-    }
-
-    public static function moduleKeyFromToken(string $value): string
-    {
-        $value = strtolower(trim($value));
-        if (in_array($value, array('chat', 'circle', 'circle-connect', 'grid-chat', 'grid_chat'), true)) {
-            return 'circle';
-        }
-        if (in_array($value, array('grid', 'professional', 'professional-space'), true)) {
-            return 'professional';
-        }
-        // Explore center icon → existing Applications dashboard page.
-        if (in_array($value, array('applications', 'explore', 'dashboard-applications', 'dashboard/applications'), true)) {
-            return 'applications';
-        }
-        return '';
-    }
-
-    public static function moduleKeyFromUrl(string $url): string
-    {
-        $url = strtolower(trim($url));
-        if ($url === '') {
-            return '';
-        }
-        if (strpos($url, 'grid-chat') !== false || strpos($url, 'grid_chat') !== false) {
-            return 'circle';
-        }
-        if (strpos($url, 'grid-dashboard') !== false || strpos($url, 'app-web-entry') !== false) {
-            return '';
-        }
-
-        $path = $url;
-        if (strpos($url, '://') !== false) {
-            $parts = parse_url($url);
-            $path = is_array($parts) ? (string) ($parts['path'] ?? '') : '';
-        }
-        $path = '/' . ltrim($path, '/');
-        if (preg_match('~/(index\.php/)?dashboard/applications([/?#]|$)~', $path)) {
-            return 'applications';
-        }
-        if (preg_match('~/(index\.php/)?grid([/?#]|$)~', $path)) {
-            return 'professional';
-        }
-        return '';
-    }
-
-    public static function urlForModule(string $module): string
-    {
-        if ($module === 'applications') {
-            return self::publicWebUrl('dashboard/applications');
-        }
-        if ($module !== 'circle' && $module !== 'professional') {
-            return '';
-        }
-        $defaults = self::defaultCardUrls();
-        $key = $module === 'circle' ? 'circle-connect' : 'professional-space';
-        return (string) ($defaults[$key] ?? '');
-    }
-
-    /**
-     * Studio / saved layout should keep the real module URL, not the entry wrapper.
-     */
-    public static function studioCardUrl(string $cardId, string $url): string
-    {
-        $url = trim($url);
-        if ($url !== '' && stripos($url, 'app-web-entry') !== false) {
-            return self::entryTarget($cardId === 'circle-connect' ? 'circle-connect' : 'professional-space');
-        }
-        return self::stripToken(self::resolveCardUrl($cardId, $url));
-    }
-
-    public static function handoffPage(string $url): string
-    {
-        $href = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
-        $jsUrl = json_encode($url, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
-        if (!is_string($jsUrl)) {
-            $jsUrl = '""';
-        }
-
-        return '<!DOCTYPE html><html><head><meta charset="utf-8">'
-            . '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            . '<meta http-equiv="refresh" content="0;url=' . $href . '">'
-            . '<title>Loading</title>'
-            . '<style>'
-            . 'html,body{margin:0;height:100%;background:#f7f8fc}'
-            . 'body{display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#6b7280}'
-            . '.box{text-align:center}'
-            . '.spin{width:36px;height:36px;margin:0 auto 14px;border-radius:50%;border:3px solid #e5e7eb;border-top-color:#5b6cff;animation:spin .7s linear infinite}'
-            . '@keyframes spin{to{transform:rotate(360deg)}}'
-            . 'p{margin:0;font-size:14px;font-weight:600}'
-            . '</style></head><body>'
-            . '<div class="box" role="status" aria-live="polite"><div class="spin"></div><p>Loading</p></div>'
-            . '<script>location.replace(' . $jsUrl . ');</script>'
-            . '</body></html>';
-    }
-
-    public static function retryPage(): string
-    {
-        return '<!DOCTYPE html><html><head><meta charset="utf-8">'
-            . '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            . '<title>Open from the app</title></head><body>'
-            . '<p>Go back to Grid and open this again.</p>'
-            . '</body></html>';
     }
 
     public static function issue(int $userId): string
@@ -372,12 +127,7 @@ class GridWebSso
             return '';
         }
 
-        $window = max(1, (int) self::ISSUE_STABILITY_SECONDS);
-        $bucket = (int) (floor(time() / $window) * $window);
-        // Bucket both expiry and nonce — a per-second exp still flips the token every request.
-        $exp = $bucket + self::TTL_SECONDS;
-        $nonce = substr(hash_hmac('sha256', $userId . '|grid-sso|' . $bucket, self::resolveSecret()), 0, 16);
-        $payload = $userId . '.' . (string) $exp . '.' . $nonce;
+        $payload = $userId . '.' . (string) (time() + self::TTL_SECONDS) . '.' . bin2hex(random_bytes(8));
         $sig = hash_hmac('sha256', $payload, self::resolveSecret(), true);
         return self::b64url($payload) . '.' . self::b64url($sig);
     }
@@ -427,11 +177,13 @@ class GridWebSso
         }
 
         try {
-            self::useLongWebSession();
             $session = session();
-            $current = (int) ($session->get('user_id') ?? 0);
+            $rawCurrent = $session->get('user_id');
+            $current = (int) ($rawCurrent ?? 0);
             if ($current === $userId) {
-                self::persistWebCookie();
+                if (!is_string($rawCurrent)) {
+                    $session->set('user_id', (string) $userId);
+                }
                 return true;
             }
 
@@ -455,88 +207,14 @@ class GridWebSso
                 $session->regenerate(true);
             }
 
-            $session->set('user_id', (int) $row->id);
+            // Store user_id as string to match normal sign-in and /v8/grid_api.php parsing.
+            $session->set('user_id', (string) $row->id);
             $session->set('type', strtolower((string) ($row->user_type ?? '')));
-            self::persistWebCookie();
             return true;
         } catch (\Throwable $e) {
             log_message('error', 'Grid web SSO session failed: ' . $e->getMessage());
             return false;
         }
-    }
-
-    /**
-     * Apply only before the session starts. Keeps this handoff signed in for a week
-     * and stops the session id from rotating on the entry request.
-     */
-    public static function useLongWebSession(): void
-    {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            return;
-        }
-        try {
-            $app = config('App');
-            if ($app) {
-                $app->sessionExpiration = self::TTL_SECONDS;
-                $app->sessionTimeToUpdate = self::TTL_SECONDS;
-            }
-        } catch (\Throwable $e) {
-            // The default session lifetime still signs the user in for this request.
-        }
-    }
-
-    /**
-     * Repeat the session cookie with the handoff lifetime so the WebView keeps it
-     * after the entry page continues into Professional Space or Circle Connect.
-     */
-    public static function persistWebCookie(): void
-    {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            return;
-        }
-        $sid = session_id();
-        if (!is_string($sid) || $sid === '') {
-            return;
-        }
-
-        $name = 'ci_session';
-        $path = '/';
-        $domain = '';
-        $secure = false;
-        $sameSite = 'Lax';
-        try {
-            $app = config('App');
-            if ($app) {
-                if (!empty($app->sessionCookieName)) {
-                    $name = (string) $app->sessionCookieName;
-                }
-                $path = (string) ($app->cookiePath ?? $path);
-                $domain = (string) ($app->cookieDomain ?? '');
-                $secure = (bool) ($app->cookieSecure ?? false);
-                $sameSite = (string) ($app->cookieSameSite ?? $sameSite);
-            }
-        } catch (\Throwable $e) {
-            // Fall back to the same cookie flags the rest of the app uses.
-        }
-
-        if ($path === '') {
-            $path = '/';
-        }
-        if (!in_array(strtolower($sameSite), array('', 'lax', 'strict', 'none'), true)) {
-            $sameSite = 'Lax';
-        }
-
-        $params = array(
-            'expires' => time() + self::TTL_SECONDS,
-            'path' => $path,
-            'domain' => $domain,
-            'secure' => $secure,
-            'httponly' => true,
-        );
-        if ($sameSite !== '') {
-            $params['samesite'] = $sameSite;
-        }
-        setcookie($name, $sid, $params);
     }
 
     /**
@@ -673,6 +351,129 @@ class GridWebSso
         $allowed = array_merge($allowed, array('efactor.tech', 'www.efactor.tech'));
 
         return in_array($host, $allowed, true);
+    }
+
+    /**
+     * Resolve requested target module ('grid' | 'grid-chat' | '') from query params.
+     */
+    public static function requestedModule(array $query): string
+    {
+        $candidates = array(
+            (string) ($query['target'] ?? ''),
+            (string) ($query['module'] ?? ''),
+            (string) ($query['app'] ?? ''),
+        );
+        foreach ($candidates as $raw) {
+            $normalized = self::normalizeModuleKey($raw);
+            if ($normalized !== '') {
+                return $normalized;
+            }
+        }
+
+        foreach (array('redirect_url', 'redirect', 'return') as $key) {
+            $rawUrl = trim((string) ($query[$key] ?? ''));
+            if ($rawUrl === '') {
+                continue;
+            }
+            $path = (string) (parse_url($rawUrl, PHP_URL_PATH) ?? '');
+            if ($path === '' && strpos($rawUrl, '/') === 0) {
+                $path = $rawUrl;
+            }
+            $fromPath = self::moduleKeyFromPath($path);
+            if ($fromPath !== '') {
+                return $fromPath;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Map a request URI path (e.g. /index.php/grid-chat/channels) to 'grid-chat', 'grid', or ''.
+     */
+    public static function moduleKeyFromPath(string $path): string
+    {
+        $normalized = '/' . ltrim(strtolower(trim($path)), '/');
+        if (strpos($normalized, 'grid-dashboard') !== false) {
+            return '';
+        }
+        if (preg_match('#/(index\.php/)?grid-chat(/|$)#', $normalized)) {
+            return 'grid-chat';
+        }
+        if (preg_match('#/(index\.php/)?grid(/|$)#', $normalized)) {
+            return 'grid';
+        }
+        return '';
+    }
+
+    /**
+     * Determine the trusted destination URL for a cross-module handoff redirect in GridWebSsoFilter.
+     */
+    public static function requestedDestinationUrl(?array $query = null): string
+    {
+        $params = is_array($query) ? $query : $_GET;
+        $wanted = self::requestedModule($params);
+
+        foreach (array('redirect_url', 'redirect', 'return') as $key) {
+            $raw = trim((string) ($params[$key] ?? ''));
+            if ($raw === '') {
+                continue;
+            }
+            $candidate = strpos($raw, '/') === 0 ? self::currentOriginUrl() . $raw : $raw;
+            $clean = self::preferHttps(self::stripToken($candidate));
+            if ($clean === '' || !self::isTrustedGridWebUrl($clean)) {
+                continue;
+            }
+            $destModule = self::moduleKeyFromPath((string) (parse_url($clean, PHP_URL_PATH) ?? ''));
+            if ($wanted === '' || $destModule === $wanted) {
+                return $clean;
+            }
+        }
+
+        if ($wanted === 'grid-chat') {
+            return self::publicWebUrl('grid-chat');
+        }
+        if ($wanted === 'grid') {
+            return self::publicWebUrl('grid');
+        }
+
+        return '';
+    }
+
+    private static function normalizeModuleKey(string $value): string
+    {
+        $key = strtolower(trim($value));
+        if ($key === '') {
+            return '';
+        }
+        if (in_array($key, array('chat', 'grid-chat', 'grid_chat', 'circle', 'circle-connect', 'circle_connect'), true)) {
+            return 'grid-chat';
+        }
+        if (in_array($key, array('grid', 'grid-one', 'grid_one', 'pro', 'professional', 'professional-space', 'professional_space'), true)) {
+            return 'grid';
+        }
+        return '';
+    }
+
+    private static function currentOriginUrl(): string
+    {
+        $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || ((int) ($_SERVER['SERVER_PORT'] ?? 0) === 443)
+            || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+        $host = trim((string) ($_SERVER['HTTP_HOST'] ?? ''));
+        if ($host === '' && defined('SITE_URL')) {
+            $parsed = parse_url((string) SITE_URL);
+            if (is_array($parsed) && !empty($parsed['host'])) {
+                $scheme = $parsed['scheme'] ?? ($https ? 'https' : 'http');
+                $port = isset($parsed['port']) ? ':' . $parsed['port'] : '';
+                return self::preferHttps($scheme . '://' . $parsed['host'] . $port);
+            }
+        }
+        if ($host === '') {
+            $host = 'efactor.tech';
+            $https = true;
+        }
+        return self::preferHttps(($https ? 'https' : 'http') . '://' . $host);
     }
 
     private static function shouldUseDefaultCardUrl(string $url, string $expectedPath): bool

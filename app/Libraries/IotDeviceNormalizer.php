@@ -304,7 +304,7 @@ class IotDeviceNormalizer
 
     public static function isOnline($value): bool
     {
-        return in_array(strtolower(trim((string) $value)), array('1', 'true', 'yes', 'online', 'connected'), true);
+        return in_array(strtolower(trim(self::plainString($value))), array('1', 'true', 'yes', 'online', 'connected'), true);
     }
 
     public static function isPowerOn($value): bool
@@ -319,7 +319,7 @@ class IotDeviceNormalizer
             return (int) $value === 1;
         }
 
-        $normalized = strtolower(trim((string) $value));
+        $normalized = strtolower(trim(self::plainString($value)));
         if ($normalized === '' || in_array($normalized, array('0', '00', 'false', 'no', 'off', 'null', 'undefined'), true)) {
             return false;
         }
@@ -329,7 +329,7 @@ class IotDeviceNormalizer
 
     private static function sanitizeDbValue($value): string
     {
-        $value = trim((string) $value);
+        $value = trim(self::plainString($value));
         if ($value === '' || strtoupper($value) === 'NULL') {
             return '';
         }
@@ -361,13 +361,49 @@ class IotDeviceNormalizer
 
     private static function cleanText($value): string
     {
-        $value = html_entity_decode((string) $value, ENT_QUOTES, 'UTF-8');
+        $value = self::plainString($value);
+        if ($value === '') {
+            return '';
+        }
+        $value = html_entity_decode($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $value = strip_tags($value);
         $value = str_replace(array(chr(34) . '>', chr(39) . '>', '>'), ' ', $value);
         $value = preg_replace('/\s+/', ' ', $value);
-        $value = trim((string) $value);
+        $value = trim(self::plainString($value));
         if (strtoupper($value) === 'NULL') {
             return '';
+        }
+
+        return $value;
+    }
+
+    /**
+     * Device names from the field can contain invalid UTF-8.
+     * html_entity_decode throws on those bytes and get_iot_schema then returns HTTP 500.
+     *
+     * @param mixed $value
+     */
+    public static function plainString($value): string
+    {
+        if (is_bool($value) || is_int($value) || is_float($value)) {
+            if (is_float($value) && !is_finite($value)) {
+                return '';
+            }
+            $value = (string) $value;
+        } elseif (!is_string($value)) {
+            return '';
+        }
+
+        if (function_exists('mb_convert_encoding')) {
+            $clean = @mb_convert_encoding($value, 'UTF-8', 'UTF-8');
+            if (is_string($clean)) {
+                $value = $clean;
+            }
+        } elseif (function_exists('iconv')) {
+            $clean = @iconv('UTF-8', 'UTF-8//IGNORE', $value);
+            if (is_string($clean)) {
+                $value = $clean;
+            }
         }
 
         return $value;

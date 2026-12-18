@@ -356,44 +356,12 @@ class IotNodesStatusBuilder
             }
         }
 
-        $rows = $this->queryRows(
+        return $this->queryRows(
             $db,
             $select . ' WHERE access_token = ? ORDER BY id DESC',
             's',
             array($accessToken)
         );
-        if ($rows !== array()) {
-            return $rows;
-        }
-
-        if (strpos($accessToken, '.') === false) {
-            $like = '%' . $accessToken . '%';
-            $rows = $this->queryRows(
-                $db,
-                $select . ' WHERE access_token LIKE ? ORDER BY id DESC',
-                's',
-                array($like)
-            );
-            if ($rows !== array()) {
-                return $rows;
-            }
-        } else {
-            $parts = explode('.', $accessToken);
-            if (isset($parts[1]) && $parts[1] !== '') {
-                $like = '%' . $parts[1] . '%';
-                $rows = $this->queryRows(
-                    $db,
-                    $select . ' WHERE access_token LIKE ? ORDER BY id DESC',
-                    's',
-                    array($like)
-                );
-                if ($rows !== array()) {
-                    return $rows;
-                }
-            }
-        }
-
-        return array();
     }
 
     /**

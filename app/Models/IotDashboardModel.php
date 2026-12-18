@@ -12,6 +12,9 @@ class IotDashboardModel
     /** @var array<int, array{phone: string, email: string}> */
     private $profileContactCache = array();
 
+    /** @var bool|null */
+    private $productHasDeletedColumn = null;
+
     public function __construct()
     {
         date_default_timezone_set('Asia/Kolkata');
@@ -25,16 +28,18 @@ class IotDashboardModel
 
     public function getDevicesForUser(int $userId, bool $isAdmin = false): array
     {
-        $where  = '';
-        $params = array();
-
-        if (!$isAdmin) {
-            $match  = $this->profileOwnershipClause('p', $userId);
-            $where  = 'WHERE ' . $match['sql'];
-            $params = $match['params'];
+        // An admin login still sees only this profile. $isAdmin must not drop the filter.
+        unset($isAdmin);
+        if ($userId <= 0) {
+            return array();
         }
 
-        return $this->getDevicesByWhere($where, $params);
+        $match = $this->profileOwnershipClause('p', $userId);
+
+        return $this->getDevicesByWhere(
+            'WHERE ' . $match['sql'] . $this->activeProductSql('p'),
+            $match['params']
+        );
     }
 
     /**
@@ -134,44 +139,130 @@ class IotDashboardModel
      */
     public function getDevicesWithLiveStatus(int $userId, bool $isAdmin = false, string $accessToken = ''): array
     {
-        if ($userId > 0 && isset($this->profileDeviceListCache[$userId])) {
+        unset($isAdmin);
+        if ($userId <= 0) {
+            return array();
+        }
+        if (isset($this->profileDeviceListCache[$userId])) {
             return $this->profileDeviceListCache[$userId];
         }
 
-        // The dashboard list is this login's products. An admin flag must not
-        // dump every account in efactorproduct.
-        $isAdmin = false;
-        if ($userId > 0) {
-            $shared = $this->devicesFromSharedIotApi($userId, $accessToken);
-            if ($shared !== null) {
-                $this->profileDeviceListCache[$userId] = $shared;
-                return $shared;
-            }
-        }
-
-        $localDevices = $this->localDevicesWithLiveStatus($userId, $isAdmin, $accessToken);
+        // This login's products only. Do not use the token's account list:
+        // a shared token, or an admin flag, was pulling every other profile.
+        // Remote node status may only update rows already on this profile.
+        $localDevices = $this->localDevicesWithLiveStatus($userId, false, $accessToken);
         $localDevices = $this->enrichDualFlagsFromDb($localDevices);
         $remoteNodes = $this->fetchProfileNodesFromNewApi($userId, $accessToken, $localDevices);
         if ($remoteNodes === array()) {
-            $localDevices = $this->attachDualModels($localDevices);
-            if ($userId > 0) {
-                $this->profileDeviceListCache[$userId] = $localDevices;
-            }
-            return $localDevices;
+            return $this->finishProfileList($this->attachDualModels($localDevices), $userId);
         }
 
-        $devices = $this->devicesFromRemoteNodes($remoteNodes, $userId);
-        $devices = (new \App\Libraries\IotSduiSchemaBuilder())->hydrateDevices($devices, $this->getPublicApiBaseUrl());
-        // Live status updates matching rows. Owned products missing from that payload stay on the list.
-        $devices = $this->mergeRemoteLiveStatus($localDevices, $devices);
+        $remoteDevices = $this->devicesFromRemoteNodes($remoteNodes, $userId);
+        $remoteDevices = (new \App\Libraries\IotSduiSchemaBuilder())->hydrateDevices($remoteDevices, $this->getPublicApiBaseUrl());
+        $devices = $this->mergeRemoteLiveStatus($localDevices, $remoteDevices);
         $devices = $this->enrichDualFlagsFromDb($devices);
         $devices = $this->attachDualModels($devices);
         $devices = $this->sortDevicesOnlineFirst($devices);
-        if ($userId > 0) {
-            $this->profileDeviceListCache[$userId] = $devices;
+
+        return $this->finishProfileList($devices, $userId);
+    }
+
+    /**
+     * Drop any card that is not this login's efactorproduct row.
+     * Remote node payloads and other profiles never become cards.
+     *
+     * @param array<int, mixed> $devices
+     * @return array<int, mixed>
+     */
+    private function finishProfileList(array $devices, int $userId): array
+    {
+        $devices = $this->filterDevicesToProfile($devices, $userId);
+        $devices = $this->stripProfileMatchFields($devices);
+        $this->profileDeviceListCache[$userId] = $devices;
+
+        return $devices;
+    }
+
+    /**
+     * @param array<int, mixed> $devices
+     * @return array<int, mixed>
+     */
+    private function filterDevicesToProfile(array $devices, int $userId): array
+    {
+        if ($userId <= 0) {
+            return array();
+        }
+
+        $profile = $this->profileContact($userId);
+        $phone = $profile['phone'];
+        $email = strtolower($profile['email']);
+        $kept = array();
+
+        foreach ($devices as $device) {
+            if (!is_array($device) || empty($device['profile_row'])) {
+                continue;
+            }
+
+            $rawOwner = trim((string) ($device['owner_user_id'] ?? ''));
+            $ownerBlank = ($rawOwner === '' || in_array(strtoupper($rawOwner), array('NULL', 'UNDEFINED', '0'), true));
+            if (!$ownerBlank && (int) $rawOwner === $userId) {
+                $kept[] = $device;
+                continue;
+            }
+            if (!$ownerBlank) {
+                continue;
+            }
+
+            $devicePhone = trim((string) ($device['owner_phone'] ?? ''));
+            $deviceEmail = strtolower(trim((string) ($device['owner_email'] ?? '')));
+            $phoneMatch = ($phone !== '' && $devicePhone !== '' && $devicePhone === $phone);
+            $emailMatch = ($email !== '' && $deviceEmail !== '' && $deviceEmail === $email);
+            if ($phoneMatch || $emailMatch) {
+                $kept[] = $device;
+            }
+        }
+
+        return array_values($kept);
+    }
+
+    /**
+     * @param array<int, mixed> $devices
+     * @return array<int, mixed>
+     */
+    private function stripProfileMatchFields(array $devices): array
+    {
+        foreach ($devices as $index => $device) {
+            if (!is_array($device)) {
+                continue;
+            }
+            unset(
+                $devices[$index]['profile_row'],
+                $devices[$index]['owner_user_id'],
+                $devices[$index]['owner_phone'],
+                $devices[$index]['owner_email'],
+                $devices[$index]['access_token']
+            );
         }
 
         return $devices;
+    }
+
+    private function activeProductSql(string $alias): string
+    {
+        if ($this->productHasDeletedColumn === null) {
+            try {
+                $this->productHasDeletedColumn = $this->db->fieldExists('deleted', 'efactorproduct');
+            } catch (\Throwable $e) {
+                $this->productHasDeletedColumn = false;
+                log_message('error', 'IoT deleted-column check: ' . $e->getMessage());
+            }
+        }
+
+        if (!$this->productHasDeletedColumn) {
+            return '';
+        }
+
+        return ' AND IFNULL(' . $alias . '.deleted, 0) = 0';
     }
 
     /**
@@ -305,13 +396,13 @@ class IotDashboardModel
      */
     private function localDevicesWithLiveStatus(int $userId, bool $isAdmin = false, string $accessToken = ''): array
     {
-        $devices = $this->getDevicesForUser($userId, $isAdmin);
+        $devices = $this->getDevicesForUser($userId, false);
         if ($devices === array()) {
             return array();
         }
 
         if ($accessToken === '') {
-            $accessToken = $this->getSavedAccessToken($userId, $isAdmin, $devices);
+            $accessToken = $this->getSavedAccessToken($userId, false, $devices);
         }
 
         $mysqli = $this->getMysqliConnection();
@@ -1111,10 +1202,12 @@ class IotDashboardModel
             ->where('node_id IS NOT NULL', null, false)
             ->where('node_id !=', '');
 
-        if (!$isAdmin) {
-            $match = $this->profileOwnershipClause('efactorproduct', $userId);
-            $builder->where($this->interpolateSql($match['sql'], $match['params']), null, false);
+        unset($isAdmin);
+        if ($userId <= 0) {
+            return array();
         }
+        $match = $this->profileOwnershipClause('efactorproduct', $userId);
+        $builder->where($this->interpolateSql($match['sql'] . $this->activeProductSql('efactorproduct'), $match['params']), null, false);
 
         $rows    = $builder->orderBy('id', 'DESC')->get()->getResultArray();
         $nodeIds = array();
@@ -1135,15 +1228,20 @@ class IotDashboardModel
             return array();
         }
 
-        $whereParts = array('(p.vendor_name = ? OR p.vendor_type = ? OR p.device_type = ? OR p.name = ?)');
-        $params     = array($name, $name, $name, $name);
-        if (!$isAdmin) {
-            $match = $this->profileOwnershipClause('p', $userId);
-            array_unshift($whereParts, $match['sql']);
-            $params = array_merge($match['params'], $params);
+        unset($isAdmin);
+        if ($userId <= 0) {
+            return array();
         }
+        $match = $this->profileOwnershipClause('p', $userId);
+        $whereParts = array(
+            $match['sql'] . $this->activeProductSql('p'),
+            '(p.vendor_name = ? OR p.vendor_type = ? OR p.device_type = ? OR p.name = ?)',
+        );
+        $params = array_merge($match['params'], array($name, $name, $name, $name));
 
-        return $this->getDevicesByWhere('WHERE ' . implode(' AND ', $whereParts), $params);
+        return $this->stripProfileMatchFields(
+            $this->getDevicesByWhere('WHERE ' . implode(' AND ', $whereParts), $params)
+        );
     }
 
     public function getDevicesByAccessToken(string $accessToken): array
@@ -2087,6 +2185,11 @@ class IotDashboardModel
      */
     private function fetchAccessTokenFromEfactorproduct(int $userId, bool $isAdmin = false): string
     {
+        unset($isAdmin);
+        if ($userId <= 0) {
+            return '';
+        }
+
         try {
             $sql = "
                 SELECT access_token
@@ -2094,12 +2197,9 @@ class IotDashboardModel
                 WHERE access_token IS NOT NULL
                   AND TRIM(access_token) != ''
                   AND UPPER(TRIM(access_token)) NOT IN ('NULL', 'UNDEFINED')
+                  AND CAST(user_id AS CHAR) = ?
             ";
-            $params = array();
-            if (!$isAdmin) {
-                $sql .= ' AND user_id = ?';
-                $params[] = $userId;
-            }
+            $params = array((string) $userId);
             $sql .= ' ORDER BY id DESC';
 
             $rows = $params === array()
@@ -2947,6 +3047,8 @@ class IotDashboardModel
             SELECT
                 p.id,
                 p.user_id,
+                p.phone,
+                p.email,
                 p.node_id,
                 p.device_type,
                 p.vendor_type,
@@ -3092,9 +3194,18 @@ class IotDashboardModel
             log_message('error', 'IotDashboardModel getDevicesByWhere failed: ' . $e->getMessage());
             return array();
         }
-        $devices = array_map(function (array $row): array {
-            return $this->normalizeDevice($row);
-        }, $rows);
+        $devices = array();
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $device = $this->normalizeDevice($row);
+            $device['profile_row'] = true;
+            $device['owner_user_id'] = trim((string) ($row['user_id'] ?? ''));
+            $device['owner_phone'] = trim((string) ($row['phone'] ?? ''));
+            $device['owner_email'] = trim((string) ($row['email'] ?? ''));
+            $devices[] = $device;
+        }
 
         return $this->sortDevicesOnlineFirst($devices);
     }

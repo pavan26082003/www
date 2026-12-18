@@ -19,11 +19,11 @@ class IotDashboard extends Security_Controller
     {
         $userId = (int) $this->login_user->id;
         $isAdmin = !empty($this->login_user->is_admin);
-        $devices = $this->iotDashboardModel->getDevicesWithLiveStatus($userId, $isAdmin);
+        $devices = $this->iotDashboardModel->getDevicesWithLiveStatus($userId, false);
 
         // Always ensure a default IoT schema exists (even with 0 devices) so the app
         // can load get_iot_schema without requiring a manual "Skema Generate" visit.
-        $ensured = $this->iotDashboardModel->ensureSchemaForUser($userId, $isAdmin);
+        $ensured = $this->iotDashboardModel->ensureSchemaForUser($userId, false);
         $schema = is_array($ensured['schema'] ?? null) ? $ensured['schema'] : array();
         if (!empty($ensured['created'])) {
             log_message('info', 'IoT schema auto-generated for user ' . $userId);
@@ -73,7 +73,7 @@ class IotDashboard extends Security_Controller
         $userId = (int) $this->login_user->id;
         $isAdmin = !empty($this->login_user->is_admin);
         $nodeId = trim((string) $this->request->getGet('node_id'));
-        $devices = $this->iotDashboardModel->getDevicesWithLiveStatus($userId, $isAdmin);
+        $devices = $this->iotDashboardModel->getDevicesWithLiveStatus($userId, false);
         $parent = $this->iotDashboardModel->findDeviceByNodeId($devices, $nodeId);
 
         if ($parent === null || empty($parent['is_dual'])) {
@@ -131,7 +131,7 @@ class IotDashboard extends Security_Controller
         $isAdmin = !empty($this->login_user->is_admin);
 
         if ($action === 'devices') {
-            $devices = $this->iotDashboardModel->getDevicesWithLiveStatus($userId, $isAdmin);
+            $devices = $this->iotDashboardModel->getDevicesWithLiveStatus($userId, false);
             $stats = $this->iotDashboardModel->countDeviceStats($devices);
             $accessToken = $this->iotDashboardModel->getSavedAccessToken($userId, false, $devices);
             return $this->jsonResponse(array(

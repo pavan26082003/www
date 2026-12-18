@@ -22,7 +22,13 @@ date_default_timezone_set('Asia/Kolkata');
 function iot_json(array $payload, int $status = 200): void
 {
     http_response_code($status);
-    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
+    $json = json_encode($payload, $flags);
+    if ($json === false) {
+        $json = '{"success":false,"message":"IoT API error."}';
+        http_response_code(500);
+    }
+    echo $json;
     exit;
 }
 
@@ -1051,20 +1057,6 @@ function iot_user_id_for_token(mysqli $db, string $accessToken): int
         return $userId;
     }
 
-    $payloadPart = iot_jwt_payload_part($accessToken);
-    if ($payloadPart !== '') {
-        $like = '%' . $payloadPart . '%';
-        $userId = iot_query_user_id(
-            $db,
-            'SELECT user_id FROM efactorproduct WHERE access_token LIKE ? AND user_id IS NOT NULL GROUP BY user_id ORDER BY COUNT(*) DESC LIMIT 1',
-            's',
-            array($like)
-        );
-        if ($userId > 0) {
-            return $userId;
-        }
-    }
-
     return iot_user_id_from_jwt_claims($accessToken);
 }
 
@@ -1145,18 +1137,7 @@ function iot_devices_by_access_token(mysqli $db, string $accessToken): array
         return array();
     }
 
-    $sql = iot_devices_select_sql('p.access_token = ?');
-    $devices = iot_fetch_normalized_devices($db, $sql, 's', array($accessToken));
-    if ($devices !== array()) {
-        return $devices;
-    }
-
-    if (strpos($accessToken, '.') === false) {
-        $like = '%' . $accessToken . '%';
-        return iot_fetch_normalized_devices($db, iot_devices_select_sql('p.access_token LIKE ?'), 's', array($like));
-    }
-
-    return array();
+    return iot_fetch_normalized_devices($db, iot_devices_select_sql('p.access_token = ?'), 's', array($accessToken));
 }
 
 function iot_devices_select_sql(string $whereClause): string
@@ -1271,6 +1252,9 @@ function iot_fetch_normalized_devices(mysqli $db, string $sql, string $types, ar
         $apiBase = iot_public_api_base();
         $devices = array();
         foreach (\App\Libraries\IotDeviceNormalizer::uniqueRows($rows) as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
             $devices[] = \App\Libraries\IotDeviceNormalizer::fromRow($row, $apiBase);
         }
 
@@ -1513,22 +1497,6 @@ function iot_load_saved_schema(mysqli $db, string $accessToken): ?array
                     iot_save_schema($db, $accessToken, $schemaForMirror);
                 }
             }
-        }
-    }
-
-    // UI schema is shared. A profile that never opened the web studio still gets the
-    // latest complete shell; live devices for this token are applied by the caller.
-    if (!$row || empty($row['schema_json'])) {
-        $result = $db->query(
-            "SELECT schema_json, schema_version, updated_at
-             FROM iot_dashboard_schemas
-             WHERE schema_json IS NOT NULL AND schema_json != ''
-             ORDER BY updated_at DESC
-             LIMIT 1"
-        );
-        $canonical = $result ? $result->fetch_assoc() : null;
-        if (is_array($canonical) && !empty($canonical['schema_json'])) {
-            $row = $canonical;
         }
     }
 

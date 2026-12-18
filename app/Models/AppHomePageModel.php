@@ -1893,30 +1893,21 @@ class AppHomePageModel
 
     /**
      * Explore (Applications) WebView URL.
-     * Uses the existing AppWebEntry SSO handoff (same as Grid) so the phone WebView
-     * keeps the session cookie, then lands on dashboard/applications signed in.
+     * Opens dashboard/applications directly. The updated GridWebSso has no
+     * ENTRY_PATH, and Security_Controller still accepts ?grid_sso= on that page.
      * Never joins onto /v8/api_creation.php (JSON, not HTML).
      */
     public function publicApplicationsPageUrl(int $userId = 0): string
     {
-        if (class_exists(\App\Libraries\GridWebSso::class)) {
-            $url = \App\Libraries\GridWebSso::publicWebUrl(\App\Libraries\GridWebSso::ENTRY_PATH);
-            if ($url === '') {
-                $url = 'https://efactor.tech/index.php/app-web-entry/open';
-            }
-            $url .= (strpos($url, '?') === false ? '?' : '&') . 'to=' . rawurlencode('applications');
-            if ($userId > 0) {
-                $sso = \App\Libraries\GridWebSso::issue($userId);
-                if ($sso !== '') {
-                    $url = \App\Libraries\GridWebSso::appendToken($url, $sso);
-                }
-            }
-            return $url;
-        }
-
         $url = $this->publicAppHomeWebUrl('dashboard/applications');
         if ($url === '' || stripos($url, 'dashboard/applications') === false) {
             $url = 'https://efactor.tech/index.php/dashboard/applications';
+        }
+        if ($userId > 0 && class_exists(\App\Libraries\GridWebSso::class)) {
+            $sso = \App\Libraries\GridWebSso::issue($userId);
+            if ($sso !== '') {
+                $url = \App\Libraries\GridWebSso::appendToken($url, $sso);
+            }
         }
 
         return $url;
@@ -2472,8 +2463,11 @@ class AppHomePageModel
         }
 
         $url = $this->sanitizeAppHomePublicUrl($url, $path);
-        if (class_exists(\App\Libraries\GridWebSso::class)) {
-            $url = \App\Libraries\GridWebSso::canonicalizePublicUrl($url);
+        $url = preg_replace('#(/index\.php)+/#i', '/index.php/', $url) ?? $url;
+        if (class_exists(\App\Libraries\GridWebSso::class)
+            && method_exists(\App\Libraries\GridWebSso::class, 'preferHttps')
+        ) {
+            $url = \App\Libraries\GridWebSso::preferHttps($url);
         }
 
         return rtrim($url, '/');

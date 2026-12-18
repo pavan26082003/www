@@ -131,6 +131,7 @@ class IotSduiSchemaBuilder
 
     public function sortDevicesOnlineFirst(array $devices): array
     {
+        $devices = array_values(array_filter($devices, 'is_array'));
         usort($devices, function (array $a, array $b): int {
             $aOnline = !empty($a['online']) ? 1 : 0;
             $bOnline = !empty($b['online']) ? 1 : 0;
@@ -138,12 +139,28 @@ class IotSduiSchemaBuilder
                 return $bOnline <=> $aOnline;
             }
 
-            $aName = strtolower((string) ($a['product_name'] ?? $a['productName'] ?? $a['name'] ?? ''));
-            $bName = strtolower((string) ($b['product_name'] ?? $b['productName'] ?? $b['name'] ?? ''));
+            $aName = self::deviceSortName($a);
+            $bName = self::deviceSortName($b);
             return $aName <=> $bName;
         });
 
         return $devices;
+    }
+
+    /**
+     * @param array<string, mixed> $device
+     */
+    private static function deviceSortName(array $device): string
+    {
+        $value = $device['product_name'] ?? $device['productName'] ?? $device['name'] ?? '';
+        if (is_int($value) || is_float($value) || is_bool($value)) {
+            $value = (string) $value;
+        }
+        if (!is_string($value)) {
+            return '';
+        }
+
+        return strtolower($value);
     }
 
     public function detectPublicApiBaseUrl(): string
